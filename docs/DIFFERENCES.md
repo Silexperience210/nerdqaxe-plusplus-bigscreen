@@ -196,6 +196,11 @@ minage.
 L'interface web de la v1.1.3 ne tenait plus dans 2 Mo : elle débordait (`SpiffsFullError`).
 D'où le passage à 3 Mo et, par conséquent, à une table de 32 Mo.
 
+> **Marge à surveiller** : l'image de la partition web est générée exactement à la taille de la
+> partition (3 Mo), c'est normal pour SPIFFS. Mais l'application occupe 73 % de ses 6 Mo : c'est
+> là qu'il reste de la place. Si une future version de l'interface web dépasse 3 Mo, il faudra
+> agrandir la partition et donc effacer puis reflasher entièrement.
+
 **La zone `nvs` est à la même adresse dans les deux tables.** C'est ce qui permet au flash par
 morceaux de conserver la configuration : wifi, pool, adresse de paiement, fréquence et tension
 restent en place.
