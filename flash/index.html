@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Flasher le NerdQAxe++ — Big Screen by Les Chauffagistes</title>
-<meta name="description" content="Flashe ton NerdQAxe++ en un clic depuis le navigateur. Écran 3,5 pouces 480x320, suivi de pool solo. Aucun logiciel à installer, configuration conservée.">
-<meta property="og:title" content="Flasher le NerdQAxe++ — Big Screen">
-<meta property="og:description" content="Écran 3,5 pouces 480x320, suivi de pool solo. Flash en un clic, sans rien installer. Ta configuration est conservée.">
+<title>Écrire le firmware — NerdQAxe++ Big Screen</title>
+<meta name="description" content="Écriture du firmware NerdQAxe++ depuis le navigateur. Écran 3,5 pouces 480x320, interface de suivi de pool. Aucune installation requise, configuration conservée.">
+<meta property="og:title" content="Écrire le firmware — NerdQAxe++ Big Screen">
+<meta property="og:description" content="Écran 3,5 pouces 480x320, interface de suivi de pool. Écriture en un clic, sans installation. Configuration conservée.">
 <meta property="og:image" content="../docs/ecrans/banniere.png">
 <style>
   :root {
@@ -182,13 +182,13 @@
 <main>
   <div class="entete">
     <div class="logo">₿</div>
-    <h1>Flasher le NerdQAxe++</h1>
+    <h1>Écrire le firmware</h1>
     <p class="accroche">
-      Écran 3,5" 480×320, tuile de pool solo et écran chauffage.
-      <b>Ta wifi, ta pool et ton adresse restent en place</b> — rien à reconfigurer.
+      NerdQAxe++ avec dalle 3,5" 480×320 : tuile de pool et écran chauffage.
+      <b>Les paramètres WiFi, de pool et d'adresse sont conservés</b> — aucune reconfiguration.
     </p>
     <div class="puces">
-      <span class="puce fort">✓ aucun logiciel à installer</span>
+      <span class="puce fort">✓ aucune installation requise</span>
       <span class="puce">≈ 1 minute</span>
       <span class="puce">ESP32-S3</span>
       <span class="puce">ESP-Miner v1.1.3</span>
@@ -200,10 +200,10 @@
     <div class="etape" id="e1">
       <div class="num actif" id="n1">1</div>
       <div class="corps">
-        <div class="titre-etape">Branche le mineur en USB-C</div>
+        <div class="titre-etape">Connecter la carte en USB-C</div>
         <div class="aide">
-          Rien n'apparaît ? Maintiens <kbd>BOOT</kbd> au moment de brancher.
-          Sous Linux, ajoute-toi au groupe <kbd>dialout</kbd>.
+          Si aucun port n'apparaît, maintenir <kbd>BOOT</kbd> lors du branchement.
+          Sous Linux, l'utilisateur doit appartenir au groupe <kbd>dialout</kbd>.
         </div>
       </div>
     </div>
@@ -211,8 +211,8 @@
     <div class="etape" id="e2">
       <div class="num" id="n2">2</div>
       <div class="corps">
-        <div class="titre-etape">Connecter la carte</div>
-        <div class="aide">Choisis le port série du NerdQAxe++ dans la liste qui s'ouvre.</div>
+        <div class="titre-etape">Identifier la carte</div>
+        <div class="aide">Sélectionner le port série de la carte dans la liste proposée.</div>
         <div class="actions">
           <button id="btn-connecter">Connecter</button>
         </div>
@@ -223,13 +223,13 @@
     <div class="etape" id="e3">
       <div class="num" id="n3">3</div>
       <div class="corps">
-        <div class="titre-etape">Flasher</div>
+        <div class="titre-etape">Écrire le firmware</div>
         <div class="aide">
-          Le firmware est écrit en cinq morceaux, aux bons offsets. La zone de configuration
-          n'est pas touchée.
+          L'écriture est effectuée en cinq blocs, aux offsets définis par la table de partitions.
+          La zone de configuration n'est pas accessible.
         </div>
         <div class="actions">
-          <button id="btn-flasher" class="principal" disabled>Flasher le firmware</button>
+          <button id="btn-flasher" class="principal" disabled>Écrire le firmware</button>
         </div>
       </div>
     </div>
@@ -252,9 +252,9 @@
   <div class="apercu">
     <img src="../docs/ecrans/1-tuile-pool.png" alt="Tuile de la pool">
     <div class="txt">
-      <b>Ce que tu obtiens :</b> la tuile de la pool avec son graphique en barres, la courbe sur
-      2 heures, le temps avant un bloc et la luck de la pool. Plus l'écran chauffage et le logo
-      animé sur l'écran de minage.
+      <b>Contenu installé :</b> tuile de la pool avec graphique en barres, courbe sur 2 heures,
+      délai avant un bloc et luck de la pool. Également l'écran chauffage et le logo animé sur
+      l'écran de minage.
       <br><br>
       <a href="https://github.com/Silexperience210/nerdqaxe-plusplus-bigscreen">Voir le dépôt et les autres écrans →</a>
     </div>
@@ -271,8 +271,8 @@
   <div class="avert danger">
     <span class="ico">🔌</span>
     <div>
-      <b>Ne débranche pas</b> le câble pendant l'écriture. Si ça s'interrompt, rebranche en
-      maintenant <kbd>BOOT</kbd> et recommence : rien n'est définitivement cassé.
+      <b>Ne pas déconnecter</b> le câble pendant l'écriture. En cas d'interruption, reconnecter
+      en maintenant <kbd>BOOT</kbd> et recommencer : la carte reste récupérable.
     </div>
   </div>
 
@@ -324,7 +324,7 @@ const progresser = (pourcent, libelle) => {
 // ---------------------------------------------------------------- connexion
 btnConnecter.addEventListener("click", async () => {
   if (!("serial" in navigator)) {
-    dire("Ce navigateur ne gère pas le port série. Utilise Chrome, Edge ou Opera sur ordinateur.", "erreur");
+    dire("Ce navigateur ne prend pas en charge le port série. Utiliser Chrome, Edge ou Opera sur ordinateur.", "erreur");
     return;
   }
   btnConnecter.disabled = true;
@@ -357,7 +357,7 @@ btnConnecter.addEventListener("click", async () => {
     }
 
     if (!/esp32-s3/i.test(String(description))) {
-      dire("Cette carte n'est pas un ESP32-S3 (" + description + "). Le NerdQAxe++ en utilise un : flash annulé pour ne rien casser.", "erreur");
+      dire("Puce détectée : " + description + ". Un ESP32-S3 est requis ; écriture interrompue.", "erreur");
       await transport.disconnect();
       transport = null;
       loader = null;
@@ -367,19 +367,19 @@ btnConnecter.addEventListener("click", async () => {
     }
 
     infosCarte.style.display = "block";
-    infosCarte.innerHTML = "<b>Carte détectée</b> — " + description +
+    infosCarte.innerHTML = "<b>Puce identifiée</b> — " + description +
       (mac ? '<br><span class="mac">MAC ' + mac + "</span>" : "");
 
-    dire("Carte prête. Tu peux flasher.", "ok");
+    dire("Puce validée. L'écriture peut être lancée.", "ok");
     marquer(1, "faite");
     marquer(2, "faite");
     marquer(3, "actif");
     $("e1").classList.add("faite");
     $("e2").classList.add("faite");
-    btnConnecter.textContent = "Connecté";
+    btnConnecter.textContent = "Carte identifiée";
     btnFlasher.disabled = false;
   } catch (e) {
-    dire("Connexion impossible : " + e.message, "erreur");
+    dire("Échec de la connexion : " + e.message, "erreur");
     logger(String(e));
     btnConnecter.disabled = false;
     btnConnecter.textContent = "Connecter";
@@ -409,7 +409,7 @@ btnFlasher.addEventListener("click", async () => {
     }
     logger("total à écrire : " + (octetsTotal / 1024 / 1024).toFixed(2) + " Mo");
 
-    dire("Écriture en cours — ne débranche pas…");
+    dire("Écriture en cours — ne pas déconnecter…");
     progresser(2, "Écriture…");
     await loader.writeFlash({
       fileArray: fichiers,
@@ -426,14 +426,16 @@ btnFlasher.addEventListener("click", async () => {
     });
 
     progresser(100, "Terminé");
-    dire("C'est flashé. Le mineur redémarre…", "ok");
+    dire("Écriture terminée. La carte redémarre.", "ok");
     marquer(3, "faite");
     logger("Écriture terminée et vérifiée.");
-    logger("Débranche le câble et laisse la carte démarrer.");
-    logger("L'écran doit afficher le logo des Chauffagistes, ventilateur en rotation.");
+    logger("Déconnecter le câble et laisser la carte démarrer.");
+    logger("L'écran doit afficher le logo de la pool, pales en rotation.");
 
     try {
-      await loader.hardReset();
+      // hardReset n'est pas une méthode de l'instance : c'est un constructeur rangé dans
+      // resetConstructors. La méthode publique est after(), qui l'instancie et l'exécute.
+      await loader.after("hard_reset");
     } catch (_) {
       // certaines cartes sans ligne DTR ne répondent pas : sans conséquence, il suffit de
       // débrancher puis rebrancher
@@ -441,7 +443,7 @@ btnFlasher.addEventListener("click", async () => {
   } catch (e) {
     dire("Échec du flash : " + e.message, "erreur");
     logger(String(e));
-    logger("Rebranche la carte en maintenant BOOT, puis réessaie : rien n'est définitivement cassé.");
+    logger("Reconnecter la carte en maintenant BOOT, puis relancer. La carte reste récupérable.");
     btnFlasher.disabled = false;
     btnConnecter.disabled = false;
   }

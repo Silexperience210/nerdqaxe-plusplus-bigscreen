@@ -1,58 +1,50 @@
-# Ce qui diffère du firmware original
+# Modifications techniques
 
 Référence : [ESP-Miner-NerdQAxePlus v1.1.3](https://github.com/shufps/ESP-Miner-NerdQAxePlus),
-qui vise l'écran 320×170 du T-Display S3.
+conçu pour l'écran 320×170 du T-Display S3.
 
----
+## 1. Résolution d'affichage
 
-## 1. Affichage : 320×170 → 480×320
+Le thème d'origine place chaque élément par des coordonnées absolues calibrées pour 320×170.
+Sur une dalle 480×320, l'ensemble se trouve concentré dans le tiers supérieur gauche.
 
-Le portage ne consiste pas à changer une constante de résolution. Le thème d'origine place
-chaque élément par des coordonnées absolues, calibrées pour 320×170. Sur une dalle 480×320,
-tout se retrouve tassé dans le tiers supérieur gauche.
+| Modification | Détail |
+|---|---|
+| Facteurs d'échelle | `scale_x(v) = v × 480/320`, `scale_y(v) = v × 320/170`, appliqués aux ~83 coordonnées du thème |
+| Polices | tailles adaptées à la dalle, les valeurs passant en `OpenSansBold24` |
+| Fond | régénéré en 480×320 ; l'image d'origine, étirée depuis 320×170, n'est pas exploitable |
+| Mise en page | recalculée pour les écrans ajoutés, sans réutilisation des coordonnées d'origine |
 
-Ce qui a été fait :
+Point d'attention : reprendre `ui.cpp` depuis l'amont (`git checkout`) supprime les appels
+`scale_x()` et `scale_y()`, ce qui ramène toutes les coordonnées à celles du 320×170.
 
-- **facteurs d'échelle** `scale_x(v) = v × 480/320` et `scale_y(v) = v × 320/170`, appliqués aux
-  ~83 coordonnées du thème d'origine ;
-- **polices adaptées** : les valeurs qui étaient en petit passent en `OpenSansBold24` sur la
-  grande dalle ;
-- **fond régénéré** en 480×320 (l'image d'origine est un 320×170 étiré, inutilisable) ;
-- **mise en page repensée** pour les écrans nouveaux, avec des positions calculées, pas héritées.
+## 2. Ordre des canaux couleur
 
-> Piège : reprendre `ui.cpp` depuis l'amont (`git checkout`) efface les `scale_x()`/`scale_y()`
-> et ramène silencieusement toutes les coordonnées à celles du 320×170.
-
----
-
-## 2. Couleurs : la dalle attend du BGR
-
-**C'est le piège le plus coûteux de ce portage.** Le pilote d'affichage envoie le tampon LVGL
-à la dalle sans conversion :
+Le pilote transmet le tampon LVGL à la dalle sans conversion :
 
 ```cpp
 void DisplayDriver::lvglFlushCallback(...) {
-    esp_lcd_panel_draw_bitmap(panelHandle, x1, y1, x2 + 1, y2 + 1, colorMap);  // tel quel
+    esp_lcd_panel_draw_bitmap(panelHandle, x1, y1, x2 + 1, y2 + 1, colorMap);
 }
 ```
 
-La dalle interprète les octets dans l'ordre BGR. Conséquences concrètes :
+La dalle interprète les octets dans l'ordre BGR. Une couleur saturée est donc restituée avec les
+canaux rouge et bleu inversés.
 
-| Ce qu'on écrit | Ce qui s'affiche |
+| Valeur écrite | Rendu observé |
 |---|---|
-| orange `0xF7931A` | **bleu** |
+| orange `0xF7931A` | bleu |
 | rouge `0xE74C3C` | bleu-violet |
-| blanc `0xF2F3F5` | blanc (quasi identique) |
-| gris `0x96A0AC` | gris (quasi identique) |
+| blanc `0xF2F3F5` | blanc, écart imperceptible |
+| gris `0x96A0AC` | gris, écart imperceptible |
 
-Le blanc et les gris neutres ne trahissent rien, ce qui rend l'erreur difficile à voir : **seules
-les couleurs saturées la révèlent**. Un logo orange qui devient bleu, un graphique orange qui
-devient bleu.
+Les gris neutres ne permettent pas de détecter l'anomalie. Seules les couleurs saturées la
+révèlent.
 
-Traitement appliqué :
+Traitement appliqué sur deux niveaux :
 
-1. **images** générées en BGR (inversion des canaux à la conversion) ;
-2. **couleurs du code** passées par une fonction d'échange :
+1. images générées en BGR, par inversion des canaux à la conversion ;
+2. couleurs du code passées par une fonction d'échange :
 
 ```cpp
 static inline lv_color_t teinte(uint32_t rvb) {
@@ -60,165 +52,154 @@ static inline lv_color_t teinte(uint32_t rvb) {
 }
 ```
 
-À vérifier dans les octets, pas à l'œil : l'orange doit apparaître en `0x1C, 0x9E` et jamais
-en `0xF4, 0x83`.
+Contrôle : dans les octets générés, l'orange doit apparaître en `0x1C, 0x9E` et non en `0xF4, 0x83`.
 
----
+## 3. Logo de la pool
 
-## 3. Logo de la pool : trois calques, pas une image qui tourne
+Le logo est composé de trois calques indépendants. Un ventilateur comporte un bâti fixe et des
+pales rotatives ; l'animation reproduit cette séparation. Une rotation appliquée à l'image entière
+entraînerait le bâti et les flammes.
 
-Le firmware d'origine affiche son propre logo, statique. Remplacer par une image animée est un
-piège : si l'on fait tourner l'image entière, **les flammes et le cadre du ventilateur tournent
-aussi**, ce qui n'a aucun sens physique et se voit immédiatement.
+La découpe est définie par la distance au centre du moyeu :
 
-Le logo est donc découpé par **rayons autour du moyeu** :
-
-| Zone | Contenu | Comportement |
+| Zone | Élément | Animation |
 |---|---|---|
-| `r < 24 px` | moyeu et son ₿ | **fixe** (le ₿ est une image séparée, posée par-dessus) |
-| `24 < r < 46 px` | pales | **tourne** |
-| `r > 46 px` | cadre, pattes de fixation, flammes | **fixe**, avec un scintillement d'opacité |
+| `r < 24 px` | moyeu | aucune |
+| `24 ≤ r < 46 px` | pales | rotation continue |
+| `r ≥ 46 px` | bâti, fixations, flammes | scintillement d'opacité |
 
-Détails qui comptent :
+| Paramètre | Valeur |
+|---|---|
+| Centre du moyeu | `(76, 92)` dans l'image source 153×168 |
+| Pivot de rotation | `(59, 72)` à l'échelle finale 119×131 |
+| Position des calques | `(55, 12)` |
+| Vitesse de rotation | dérivée de `getFanRPM()` : 2 000 tr/min → 7 s/tour, 4 000 tr/min → 2 s |
+| Symbole ₿ | image fixe 35×35, superposée en `(97, 67)` |
 
-- le **centre du moyeu se mesure sur le disque central**, pas sur la boîte englobante des pixels
-  clairs : une bbox happe les flammes et décale tout d'une vingtaine de pixels ;
-- la **rotation est calée sur le régime réel** du ventilateur (2 000 tr/min → 7 s/tour,
-  4 000 → 2 s), pas sur un rythme arbitraire ;
-- le ₿ **ne doit pas tourner** : un symbole en rotation devient illisible. Il pulse lentement.
+Le centre du moyeu se mesure sur le disque central et non sur la boîte englobante des pixels
+clairs : celle-ci inclut les flammes et décale la découpe d'environ 19 px.
 
-Contrôle avant flash : composer les trois calques à 0°, 25° et 60° et vérifier que le cadre
-reste droit aux trois angles.
+Contrôle avant écriture : composer les trois calques à 0°, 25° et 60°, et vérifier que le bâti
+reste aligné aux trois angles.
 
----
+## 4. Tuile de pool
 
-## 4. Tuile de pool — écran entièrement nouveau
+Le firmware d'origine n'affiche pas les statistiques de la pool. La tuile interroge l'API en
+HTTPS depuis la machine elle-même.
 
-Le firmware d'origine n'affiche pas les statistiques de la pool : il faut ouvrir l'interface web.
+| Requête | Contenu |
+|---|---|
+| `https://chauffagistes-pool.fr:3000/api/stats/<adresse>` | statistiques de l'adresse |
+| `https://chauffagistes-pool.fr:3000/api/pool` | état de la pool |
 
-Ce nouvel écran interroge **directement** l'API de la pool en HTTPS, depuis la machine
-elle-même — aucune dépendance à un autre appareil allumé.
-
-```
-https://chauffagistes-pool.fr:3000/api/stats/<adresse>   → statistiques de l'adresse
-https://chauffagistes-pool.fr:3000/api/pool              → état de la pool entière
-```
-
-> L'adresse doit être envoyée **sans le nom de worker** : avec, l'API répond
-> « Adresse introuvable ». L'adresse seule fonctionne.
+L'adresse est transmise sans suffixe de worker ; la forme complète renvoie
+`Adresse introuvable`.
 
 ### Données affichées
 
 | Élément | Source | Remarque |
 |---|---|---|
-| total du parc | `hashrate1m` | c'est **votre** total, toutes vos machines — pas la pool entière |
-| graphique en barres | `1m, 5m, 1hr, 1d, 7d` | cinq agrégats réels, pas une série inventée |
-| courbe d'évolution | anneau local | 120 mesures d'une minute, **persistées en NVS** |
-| record | `bestshare` | |
-| cette machine | `workers[].hashrate1m` | comparé au hashrate local : l'écart = rejets non comptés |
-| temps avant un bloc | calcul | depuis `networkDifficulty` lue sur la machine |
-| luck de la pool | calcul | `runtime / temps attendu` ; blocs déduits du meilleur share |
+| Total de l'adresse | `hashrate1m` | cumul des machines de l'adresse, non de la pool |
+| Profil | `hashrate1m/5m/1hr/1d/7d` | cinq agrégats, graphique en barres |
+| Évolution | anneau local | 120 mesures d'une minute, persistées en NVS |
+| Record | `bestshare` | |
+| Machine locale | `workers[].hashrate1m` | comparé au hashrate local ; l'écart indique les rejets non comptabilisés |
+| Délai avant un bloc | calcul | à partir de `networkDifficulty` |
+| Luck de la pool | calcul | `runtime / délai théorique` |
 
-### Le calcul qui compte en solo
+### Calcul en minage solo
 
-En solo, il n'y a pas de paiement au prorata : seule la probabilité de toucher un bloc a un sens.
-Les « sats par jour » n'ont aucune signification ici.
+En minage solo, la rémunération n'est pas proportionnelle : la probabilité de trouver un bloc
+constitue le seul indicateur pertinent.
 
 ```
-blocs/jour attendus = hashrate_H/s × 86400 / (difficulté_réseau × 2³²)
-temps moyen         = 1 / blocs/jour
-probabilité sur 1 an = 1 − e^(−365/temps moyen)
+blocs/jour attendus  = hashrate_H/s × 86400 / (difficulté_réseau × 2³²)
+délai moyen          = 1 / blocs/jour
+probabilité sur 1 an = 1 − e^(−365 / délai moyen)
 ```
 
-Exemple réellement mesuré, à 289 TH/s et une difficulté réseau de 1,347 × 10¹⁴ :
-**23 165 jours, soit 63,5 ans, pour 1,56 % de chance sur un an.**
-Le format bascule automatiquement en jours si la valeur descend sous 900 jours.
+Exemple relevé à 289 TH/s pour une difficulté réseau de 1,347 × 10¹⁴ : 23 165 jours, soit 63,5 ans,
+pour une probabilité de 1,56 % sur un an. Le format d'affichage bascule en jours sous 900 jours.
 
-### Luck de la pool sans historique de blocs
+### Luck sans historique de blocs
 
-L'API ne publie pas la liste des blocs trouvés. Mais elle publie le **meilleur share** de la
-pool. Si ce meilleur share est inférieur à la difficulté réseau, la pool n'a **jamais** trouvé
-de bloc — c'est une preuve arithmétique, pas une supposition. Sa luck en cours vaut alors
-`runtime / temps attendu`, et elle s'affiche en pourcentage.
+L'API ne publie pas la liste des blocs trouvés. Elle publie le meilleur share de la pool : si
+celui-ci est inférieur à la difficulté réseau, aucun bloc n'a été trouvé. La luck en cours
+correspond alors au temps de fonctionnement rapporté au délai théorique.
 
-### Détails d'interface
+### Éléments d'interface
 
-- **nombre et unité dans un seul bloc de texte** (`lv_spangroup`) : deux labels séparés se
-  chevauchent dès que le total passe de trois à quatre chiffres ;
-- **barre de fraîcheur** qui se vide entre deux requêtes : on sait quand la donnée va arriver ;
-- **éclair vert** sur toute la tuile quand la difficulté cumulée progresse (share accepté) ;
-- **voyant d'alerte** si un worker disparaît ou si la température dépasse 62 °C.
+| Élément | Fonction |
+|---|---|
+| `lv_spangroup` | nombre et unité dans un même bloc de texte ; deux labels distincts se chevauchent dès que le total change de largeur |
+| Barre de fraîcheur | se vide entre deux requêtes et indique l'échéance du prochain rafraîchissement |
+| Voile vert | confirmation visuelle à chaque share accepté |
+| Voyant d'alerte | affiché si un worker disparaît ou si la température dépasse 62 °C |
 
-### Historique sans user la flash
+### Persistance de l'historique
 
-Un anneau de 120 mesures vit en RAM, et n'est écrit en NVS qu'**une fois sur dix** :
-144 écritures par jour au lieu de 1 440. La courbe survit aux redémarrages sans fatiguer la
-mémoire.
+L'anneau de 120 mesures réside en RAM et n'est écrit en NVS qu'une mesure sur dix, soit
+144 écritures par jour au lieu de 1 440. La courbe est conservée au redémarrage.
 
----
+## 5. Écran Chauffage
 
-## 5. Écran Chauffage — écran entièrement nouveau
-
-Toute l'énergie électrique consommée par un mineur finit en chaleur. C'est l'identité de la pool.
-
-- **puissance thermique** en watts, égale à la puissance électrique mesurée ;
-- **kWh de chaleur par jour et par an** : `W × 24 / 1000`, puis × 365 ;
-- **arc de température** : vert sous 52 °C, orange jusqu'à 62, rouge au-delà — la couleur prévient
-  avant le chiffre ;
-- **barre d'avancement de la pool vers un bloc**, avec le temps moyen par bloc.
-
----
+| Donnée | Calcul |
+|---|---|
+| Puissance thermique | `getPower()`, en watts ; la totalité de la puissance électrique est dissipée en chaleur |
+| Chaleur journalière | `W × 24 / 1000`, en kWh |
+| Chaleur annuelle | valeur journalière × 365 |
+| Température | arc coloré : vert sous 52 °C, orange jusqu'à 62 °C, rouge au-delà |
+| Avancement vers un bloc | temps de fonctionnement de la pool / délai théorique |
 
 ## 6. Navigation
 
-| Avant | Après |
+| Élément | Comportement |
 |---|---|
-| minage → réglages → BTC → stats globales → minage | minage → réglages → BTC → stats → **pool** → **chauffage** → minage |
-| pas d'alternance | alternance automatique minage ↔ pool toutes les 12 s |
-| total affiché d'un coup | le grand chiffre **s'incrémente** |
-
-L'alternance ne piège jamais l'utilisateur : un appui sur un bouton ramène immédiatement au
-minage.
-
----
+| Cycle des boutons | Minage → Réglages → BTC → Stats → Pool → Chauffage |
+| Alternance automatique | minage ↔ pool toutes les 12 s |
+| Sortie | toute pression sur un bouton ramène au minage |
+| Affichage du total | progression animée au lieu d'un changement instantané |
 
 ## 7. Partitionnement
 
-| Partition | Original | Ce fork |
+| Partition | D'origine | Ce fork |
 |---|---|---|
-| `nvs` | `0x9000`, 24 Ko | **identique** |
-| `phy_init` | `0xf000`, 4 Ko | **identique** |
-| `factory` (app) | `0x10000`, 4,5625 Mo | `0x10000`, **6 Mo** |
-| `www` | `0x4a0000`, 2 Mo | `0x610000`, **3 Mo** |
+| `nvs` | `0x9000`, 24 Ko | identique |
+| `phy_init` | `0xf000`, 4 Ko | identique |
+| `factory` | `0x10000`, 4,5625 Mo | `0x10000`, 6 Mo |
+| `www` | `0x4a0000`, 2 Mo | `0x610000`, 3 Mo |
 | `ota_0` / `ota_1` | 4,5625 Mo | 6 Mo |
 | `otadata` | `0xfc0000` | `0x1510000` |
 
-L'interface web de la v1.1.3 ne tenait plus dans 2 Mo : elle débordait (`SpiffsFullError`).
-D'où le passage à 3 Mo et, par conséquent, à une table de 32 Mo.
+L'interface web de la v1.1.3 excède la partition de 2 Mo d'origine (`SpiffsFullError`), d'où le
+passage à 3 Mo et, par conséquent, à une table de 32 Mo.
 
-> **Marge à surveiller** : l'image de la partition web est générée exactement à la taille de la
-> partition (3 Mo), c'est normal pour SPIFFS. Mais l'application occupe 73 % de ses 6 Mo : c'est
-> là qu'il reste de la place. Si une future version de l'interface web dépasse 3 Mo, il faudra
-> agrandir la partition et donc effacer puis reflasher entièrement.
+La partition `nvs` occupe le même offset dans les deux tables, ce qui permet à une écriture par
+morceaux de conserver la configuration.
 
-**La zone `nvs` est à la même adresse dans les deux tables.** C'est ce qui permet au flash par
-morceaux de conserver la configuration : wifi, pool, adresse de paiement, fréquence et tension
-restent en place.
+Une écriture complète depuis `0x0` recouvre cette zone et efface les paramètres.
 
-> En revanche, un flash **complet** (image d'usine à `0x0`) remplit les trous avec `0xFF` et
-> écrase donc la `nvs`. La configuration est alors à refaire.
+Points de vigilance sur l'occupation :
 
-Ce changement de table impose un **premier flash par USB** : une mise à jour OTA ne peut pas
-redessiner les partitions. Les mises à jour suivantes, si.
+| Partition | Occupation | Marge |
+|---|---|---|
+| Application | 4 595 616 / 6 291 456 octets (73 %) | 1,7 Mo |
+| Interface web | 3 145 728 / 3 145 728 octets (100 %) | nulle |
 
----
+L'image de la partition web est générée à la taille exacte de la partition, ce qui est le
+comportement normal de SPIFFS. Une version ultérieure de l'interface dépassant 3 Mo imposerait
+d'agrandir la partition et donc une réécriture complète.
 
-## 8. Ce qui n'a pas été touché
+Le changement de table impose un premier flash par USB : une mise à jour OTA ne peut pas
+redéfinir les partitions. Les mises à jour ultérieures peuvent être effectuées en OTA.
 
-- le **cœur de minage** : fréquence, tension, gestion thermique, régulation du ventilateur,
-  communication avec les ASIC ;
-- la **couche réseau** : Stratum, SV2, fallback ;
-- l'**interface web** : conservée à l'identique, y compris l'OTA ;
-- la **configuration** : mêmes clés, même format.
+## 8. Composants inchangés
 
-Ce fork ne change que l'affichage et ajoute deux écrans de suivi.
+| Composant | État |
+|---|---|
+| Cœur de minage | inchangé : fréquence, tension, régulation thermique, pilotage du ventilateur, communication ASIC |
+| Couche réseau | inchangée : Stratum, SV2, bascule de secours |
+| Interface web | inchangée, OTA compris |
+| Format de configuration | inchangé : mêmes clés, même structure |
+
+Ce fork ne modifie que l'affichage et ajoute deux écrans de suivi.
