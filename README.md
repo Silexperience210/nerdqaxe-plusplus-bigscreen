@@ -1,4 +1,11 @@
+![NerdQAxe++ Big Screen](docs/ecrans/banniere.png)
+
 # NerdQAxe++ Big Screen — by Les Chauffagistes
+
+[![Licence : GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-f7931a)](LICENSE)
+[![Base : ESP-Miner v1.1.3](https://img.shields.io/badge/base-ESP--Miner%20v1.1.3-f7931a)](https://github.com/shufps/ESP-Miner-NerdQAxePlus)
+[![Flash navigateur](https://img.shields.io/badge/flash-navigateur%2C%20sans%20installation-2ecc71)](https://silexperience210.github.io/nerdqaxe-plusplus-bigscreen/flash/)
+[![Ecran](https://img.shields.io/badge/ecran-3%2C5%22%20480x320-96a0ac)](#1-lecran-passe-de-320170-a-480320)
 
 Firmware pour le **NerdQAxe++ équipé de la dalle 3,5" en 480×320**, avec une interface
 pensée pour le minage **solo** sur la pool [Les Chauffagistes](https://chauffagistes-pool.fr).
@@ -7,6 +14,20 @@ Le firmware d'origine (excellent, de [shufps](https://github.com/shufps/ESP-Mine
 est prévu pour l'écran 320×170 du T-Display S3. Beaucoup de NerdQAxe++ sont montés avec une
 dalle 3,5" en 480×320 : l'image est alors décalée, tronquée, et la moitié des informations
 tombe hors de l'écran. Ce dépôt corrige cela **et** ajoute une vraie interface de suivi.
+
+## Aperçu
+
+Les trois écrans, à leur résolution réelle (480×320). Ce sont des **rendus** fidèles, pas des
+photographies : ils reproduisent la mise en page et les données exactes du firmware.
+
+| Tuile de pool | Écran Chauffage |
+|---|---|
+| ![Tuile pool](docs/ecrans/1-tuile-pool.png) | ![Chauffage](docs/ecrans/2-ecran-chauffage.png) |
+
+**Écran de minage** — le logo de la pool remplace celui du firmware. Le cadre et les flammes
+sont fixes, seules les pales tournent, et le ₿ du moyeu reste immobile :
+
+![Écran de minage](docs/ecrans/3-ecran-minage.png)
 
 ---
 
