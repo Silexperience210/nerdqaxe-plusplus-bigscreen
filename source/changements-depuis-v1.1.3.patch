@@ -1,0 +1,1550 @@
+diff --git a/main/displays/displayDriver.cpp b/main/displays/displayDriver.cpp
+index d8fd48dc..ddad61bb 100644
+--- a/main/displays/displayDriver.cpp
++++ b/main/displays/displayDriver.cpp
+@@ -40,6 +40,9 @@ static const char *TAG = "TDisplayS3";
+ #define SPLASH2_TIMEOUT_MS 3000
+ #endif
+ 
++// Durée d'affichage de chaque écran avant de céder la place à l'autre (minage <-> pool)
++#define ALTERNANCE_MS 12000
++
+ // small helpers
+ static inline int64_t now_us() { return esp_timer_get_time(); }
+ static inline int32_t elapsed_ms(int64_t start_us, int64_t now) {
+@@ -362,6 +365,16 @@ bool DisplayDriver::enterState(UiState s, int64_t now)
+         enableLvglAnimations(true);
+         safe_screen_change(m_ui->ui_GlobalStats, LV_SCR_LOAD_ANIM_MOVE_LEFT, 350, 0);
+         break;
++    case UiState::PoolScreen:
++        ESP_LOGI(TAG, "enter state pool screen");
++        enableLvglAnimations(true);
++        safe_screen_change(m_ui->ui_PoolScreen, LV_SCR_LOAD_ANIM_FADE_ON, 400, 0);
++        break;
++    case UiState::HeatScreen:
++        ESP_LOGI(TAG, "enter state heat screen");
++        enableLvglAnimations(true);
++        safe_screen_change(m_ui->ui_HeatScreen, LV_SCR_LOAD_ANIM_MOVE_LEFT, 350, 0);
++        break;
+     case UiState::ShowQR:
+         ESP_LOGI(TAG, "enter qr state");
+         enableLvglAnimations(true);
+@@ -423,7 +436,32 @@ void DisplayDriver::updateState(int64_t now, bool btn1Press, bool btn2Press, boo
+         if (btn1Press) {
+             APIs_FETCHER.enableFetching();
+             enterState(UiState::SettingsScreen, now);
+-        } else {
++            break;
++        }
++        // alternance automatique : l'écran de minage cède la place aux statistiques de la pool,
++        // mais seulement quand celles-ci sont arrivées — sinon on afficherait un écran vide
++        if (POOL_STATS.valide() && ms >= ALTERNANCE_MS) {
++            enterState(UiState::PoolScreen, now);
++            break;
++        }
++        enterState(UiState::Mining, now);
++        break;
++    case UiState::PoolScreen:
++        if (ledControl(btn1Press, btn2Press)) {
++            break;
++        }
++        // l'appui mène à l'écran suivant du cycle ; l'alternance automatique ramène au minage
++        if (btn1Press) {
++            enterState(UiState::HeatScreen, now);
++        } else if (btn2Press || ms >= ALTERNANCE_MS) {
++            enterState(UiState::Mining, now);
++        }
++        break;
++    case UiState::HeatScreen:
++        if (ledControl(btn1Press, btn2Press)) {
++            break;
++        }
++        if (btn1Press || btn2Press || ms >= ALTERNANCE_MS) {
+             enterState(UiState::Mining, now);
+         }
+         break;
+@@ -449,7 +487,7 @@ void DisplayDriver::updateState(int64_t now, bool btn1Press, bool btn2Press, boo
+             break;
+         }
+         if (btn1Press) {
+-            enterState(UiState::Mining, now);
++            enterState(UiState::PoolScreen, now);
+         }
+         break;
+     case UiState::ShowQR:
+@@ -781,14 +819,26 @@ lv_obj_t *DisplayDriver::initTDisplayS3(void)
+     esp_lcd_panel_swap_xy(panel_handle, true);
+ 
+     Board *board = SYSTEM_MODULE.getBoard();
++#ifdef BIGSCREEN_480x320
++    // Single-axis mirror (below) produces a mirror-image reflection on this
++    // panel instead of a true rotation. Mirroring both axes together (or
++    // neither) is a proper 180-degree rotation instead.
++    bool flip_screen = board->isFlipScreenEnabled();
++    esp_lcd_panel_mirror(panel_handle, flip_screen, flip_screen);
++#else
+     if (!board->isFlipScreenEnabled()) {
+         esp_lcd_panel_mirror(panel_handle, true, false);
+     } else {
+         esp_lcd_panel_mirror(panel_handle, false, true);
+     }
++#endif
+ 
+     // the gap is LCD panel specific, even panels with the same driver IC, can have different gap value
++#ifdef BIGSCREEN_480x320
++    esp_lcd_panel_set_gap(panel_handle, 0, 0);
++#else
+     esp_lcd_panel_set_gap(panel_handle, 0, 35);
++#endif
+ 
+     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel_handle, true));
+ 
+@@ -1006,6 +1056,11 @@ void DisplayDriver::updateGlobalState(int pool)
+ 
+     if (m_ui->ui_MiningScreen == NULL)
+         return;
++
++    // les pales du logo tournent à la vitesse réelle du ventilateur : placé avant le contrôle
++    // de l'écran Réglages, sinon la rotation se figerait dès que cet écran n'est pas construit
++    m_ui->ajusterVitesseVentilateur(POWER_MANAGEMENT_MODULE.getFanRPM(0));
++
+     if (m_ui->ui_SettingsScreen == NULL)
+         return;
+ 
+diff --git a/main/displays/displayDriver.h b/main/displays/displayDriver.h
+index a4664ec4..552d109d 100644
+--- a/main/displays/displayDriver.h
++++ b/main/displays/displayDriver.h
+@@ -19,7 +19,6 @@
+ #define PIN_BUTTON_2 (gpio_num_t) 0  // Button 2 GPIO pin
+ 
+ // Display settings
+-#define TDISPLAYS3_LCD_PIXEL_CLOCK_HZ (6528000)                             // Pixel clock for LCD in Hz (60 FPS, 170 x 320 pixels)
+ #define TDISPLAYS3_LCD_BK_LIGHT_ON_LEVEL 1                                  // Backlight ON level (1: ON, 0: OFF)
+ #define TDISPLAYS3_LCD_BK_LIGHT_OFF_LEVEL !TDISPLAYS3_LCD_BK_LIGHT_ON_LEVEL // Backlight OFF level
+ 
+@@ -42,10 +41,26 @@
+ #define TDISPLAYS3_PIN_NUM_RST (gpio_num_t) 5       // LCD reset pin
+ #define TDISPLAYS3_PIN_NUM_BK_LIGHT (gpio_num_t) 38 // LCD backlight control pin
+ 
+-// LCD resolution and buffer size
+-#define TDISPLAYS3_LCD_H_RES 320                                            // Horizontal resolution
+-#define TDISPLAYS3_LCD_V_RES 170                                            // Vertical resolution
+-#define LVGL_LCD_BUF_SIZE (TDISPLAYS3_LCD_H_RES * TDISPLAYS3_LCD_V_RES) / 4 // Buffer size for display
++// LCD resolution and buffer size - configurable for different display sizes
++#ifdef BIGSCREEN_480x320
++    // 480x320 big screen configuration
++    #define TDISPLAYS3_LCD_H_RES 480 // Horizontal resolution
++    #define TDISPLAYS3_LCD_V_RES 320 // Vertical resolution
++    #define LVGL_LCD_BUF_SIZE (TDISPLAYS3_LCD_H_RES * TDISPLAYS3_LCD_V_RES) / 6 // Buffer size for display
++    #define TDISPLAYS3_LCD_PIXEL_CLOCK_HZ (TDISPLAYS3_LCD_H_RES * TDISPLAYS3_LCD_V_RES * 80) // Pixel clock for 480x320
++    #define TDISPLAYS3_ENABLE_SCALING 1  // Enable content scaling
++    #define TDISPLAYS3_SCALE_FACTOR 3.0f // Scale factor for larger display
++    #define TDISPLAYS3_ZOOM_LEVEL (uint16_t) (256 * TDISPLAYS3_SCALE_FACTOR) // For compatibility
++#else
++    // Default 320x170 standard screen configuration
++    #define TDISPLAYS3_LCD_H_RES 320                                            // Horizontal resolution
++    #define TDISPLAYS3_LCD_V_RES 170                                            // Vertical resolution
++    #define LVGL_LCD_BUF_SIZE (TDISPLAYS3_LCD_H_RES * TDISPLAYS3_LCD_V_RES) / 4 // Buffer size for display
++    #define TDISPLAYS3_LCD_PIXEL_CLOCK_HZ (6528000)                             // Pixel clock for 320x170 (60 FPS)
++    #define TDISPLAYS3_ENABLE_SCALING 0  // No scaling for standard display
++    #define TDISPLAYS3_SCALE_FACTOR 1.0f // No scaling
++    #define TDISPLAYS3_ZOOM_LEVEL 256    // Standard zoom
++#endif
+ 
+ // Bit sizes for LCD commands and parameters
+ #define TDISPLAYS3_LCD_CMD_BITS 8   // Bits for LCD commands
+@@ -81,6 +96,8 @@ class DisplayDriver {
+         SettingsScreen,
+         BTCScreen,
+         GlobalStats,
++        PoolScreen,
++        HeatScreen,
+         ShowQR,
+         Identify,
+         PowerOff,
+diff --git a/main/displays/images/themes/themes.c b/main/displays/images/themes/themes.c
+index 5fe9d28b..18f27c2a 100644
+--- a/main/displays/images/themes/themes.c
++++ b/main/displays/images/themes/themes.c
+@@ -26,6 +26,25 @@
+ #include "./NerdEko/ui_img_splashscreen2_png.c"
+ #include "./NerdEko/ui_img_globalStats_png.c"
+ 
++// NerdQAxe++ (plus2) theme assets. Same LVGL symbol names in both sets, so only
++// one may be compiled — selected by the BIGSCREEN_480x320 flag (set via BIGSCREEN=1).
++//   BIGSCREEN build -> 480x320 (3.5") assets
++//   default build   -> upstream's original 320x170 assets
++#ifdef BIGSCREEN_480x320
++#include "./NerdQaxePlus2_480x320/ui_img_initscreen2_png.c"
++#include "./NerdQaxePlus2_480x320/ui_img_NerdQaxePlus2_miningscreen2_png.c"
++#include "./NerdQaxePlus2_480x320/ui_img_portalscreen_png.c"
++#include "./NerdQaxePlus2_480x320/ui_img_btcscreen_png.c"
++#include "./NerdQaxePlus2_480x320/ui_img_settingsscreen_png.c"
++#include "./NerdQaxePlus2_480x320/ui_img_splashscreen2_png.c"
++#include "./NerdQaxePlus2_480x320/ui_img_globalStats_png.c"
++#include "./NerdQaxePlus2_480x320/ui_img_NerdQaxePlus2_silex_logo_png.c"   // logo de l'atelier, entier
++#include "./NerdQaxePlus2_480x320/ui_img_NerdQaxePlus2_pool_logo_png.c"    // logo de la pool
++#include "./NerdQaxePlus2_480x320/ui_img_NerdQaxePlus2_pool_logo72_png.c"  // logo de la tuile, deja a l'echelle
++#include "./NerdQaxePlus2_480x320/ui_img_NerdQaxePlus2_pool_cadre_png.c"     // flammes + cadre, fixes
++#include "./NerdQaxePlus2_480x320/ui_img_NerdQaxePlus2_pool_pales_png.c"     // pales seules, tournantes
++#include "./NerdQaxePlus2_480x320/ui_img_NerdQaxePlus2_btc_fixe_png.c"      // ₿ fixe du moyeu
++#else
+ #include "./NerdQaxePlus2/ui_img_initscreen2_png.c"
+ #include "./NerdQaxePlus2/ui_img_miningscreen2_png.c"
+ #include "./NerdQaxePlus2/ui_img_portalscreen_png.c"
+@@ -33,6 +52,7 @@
+ #include "./NerdQaxePlus2/ui_img_settingsscreen_png.c"
+ #include "./NerdQaxePlus2/ui_img_splashscreen2_png.c"
+ #include "./NerdQaxePlus2/ui_img_globalStats_png.c"
++#endif
+ 
+ #include "./NerdAxe/ui_img_initscreen2_png.c"
+ #include "./NerdAxe/ui_img_miningscreen2_png.c"
+diff --git a/main/displays/ui.cpp b/main/displays/ui.cpp
+index 59fcf37c..85717ada 100644
+--- a/main/displays/ui.cpp
++++ b/main/displays/ui.cpp
+@@ -2,6 +2,8 @@
+ #include "ui_helpers.h"
+ #include "ui.h"
+ 
++#include <cmath>
++
+ #include "displayDriver.h"
+ #include "esp_log.h"
+ #include "esp_timer.h"
+@@ -24,6 +26,31 @@ void on_screen_loaded(lv_event_t * e)
+     driver->setScreenAnimationRunning(false);
+ }
+ 
++// All positions/sizes below were authored against the 320x170 reference
++// canvas; these rescale them to whatever the actual panel resolution is.
++// Identity (no-op) on the default 320x170 screen.
++inline lv_coord_t scale_x(lv_coord_t value)
++{
++    return (lv_coord_t) (value * ((float) TDISPLAYS3_LCD_H_RES / 320.0f));
++}
++inline lv_coord_t scale_y(lv_coord_t value)
++{
++    return (lv_coord_t) (value * ((float) TDISPLAYS3_LCD_V_RES / 170.0f));
++}
++
++// Stat-label fonts. The 480x320 panel uses larger fonts so values stay legible
++// on the big screen; the 320x170 panel must keep upstream's original sizes or
++// the text overflows the layout. Gated by the BIGSCREEN_480x320 flag.
++#ifdef BIGSCREEN_480x320
++#define UI_FONT_STAT_L (&ui_font_OpenSansBold24)
++#define UI_FONT_STAT_M (&ui_font_OpenSansBold24)
++#define UI_FONT_IP     (&lv_font_montserrat_14)
++#else
++#define UI_FONT_STAT_L (&ui_font_OpenSansBold14)
++#define UI_FONT_STAT_M (&ui_font_OpenSansBold13)
++#define UI_FONT_IP     (&lv_font_montserrat_10)
++#endif
++
+ static void apply_img_tint(lv_obj_t *img, lv_color_t color, lv_opa_t opa)
+ {
+     if (img) {
+@@ -84,8 +111,8 @@ void UI::splash2ScreenInit(void)
+     ui_lbConnect = lv_label_create(ui_Splash2);
+     lv_obj_set_width(ui_lbConnect, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbConnect, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbConnect, -31);
+-    lv_obj_set_y(ui_lbConnect, -40);
++    lv_obj_set_x(ui_lbConnect, scale_x(-31));
++    lv_obj_set_y(ui_lbConnect, scale_y(-40));
+     lv_obj_set_align(ui_lbConnect, LV_ALIGN_RIGHT_MID);
+     lv_label_set_text(ui_lbConnect, "Connecting...");
+     lv_obj_set_style_text_color(ui_lbConnect, lv_color_hex(0xDEDADE), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -99,6 +126,50 @@ void UI::splash2ScreenInit(void)
+     lv_img_cache_invalidate_src(m_theme->getInitscreen2());
+ 
+     addSplash2Overlays();
++
++    // Logo de l'atelier, entier (emblème + mot), en couleur, dans la bande noire libre du splash
++    // d'origine : 184x90, ~49 Ko. Statique — les animations d'images ont été retirées : elles
++    // forçaient des lectures en flash pendant les écritures, ce qui provoque un panic
++    // « Cache disabled but cached memory region accessed ». Le fondu d'opacité, lui, est sans risque.
++    LV_IMG_DECLARE(ui_img_NerdQaxePlus2_silex_logo_png);
++    ui_imgEmbleme = lv_img_create(ui_Splash2);
++    lv_img_set_src(ui_imgEmbleme, &ui_img_NerdQaxePlus2_silex_logo_png);
++    lv_obj_set_pos(ui_imgEmbleme, 30, 96);
++    lv_obj_clear_flag(ui_imgEmbleme, LV_OBJ_FLAG_SCROLLABLE);
++
++    // Apparition en fondu puis « respiration » de l'opacité. Aucun octet de flash, aucune lecture
++    // de mémoire en dehors du rendu normal : c'est une interpolation de style, pas une image.
++    lv_obj_set_style_img_opa(ui_imgEmbleme, LV_OPA_TRANSP, 0);
++    lv_anim_t apparition;
++    lv_anim_init(&apparition);
++    lv_anim_set_var(&apparition, ui_imgEmbleme);
++    lv_anim_set_values(&apparition, LV_OPA_TRANSP, LV_OPA_COVER);
++    lv_anim_set_time(&apparition, 450);
++    lv_anim_set_path_cb(&apparition, lv_anim_path_ease_out);
++    lv_anim_set_exec_cb(&apparition, [](void *obj, int32_t v) {
++        lv_obj_set_style_img_opa((lv_obj_t *) obj, (lv_opa_t) v, 0);
++    });
++    lv_anim_set_ready_cb(&apparition, [](lv_anim_t *a) {
++        lv_anim_t respiration;
++        lv_anim_init(&respiration);
++        lv_anim_set_var(&respiration, a->var);
++        lv_anim_set_values(&respiration, 230, LV_OPA_COVER);
++        lv_anim_set_time(&respiration, 1700);
++        lv_anim_set_playback_time(&respiration, 1700);
++        lv_anim_set_repeat_count(&respiration, LV_ANIM_REPEAT_INFINITE);
++        lv_anim_set_path_cb(&respiration, lv_anim_path_ease_in_out);
++        lv_anim_set_exec_cb(&respiration, [](void *obj, int32_t v) {
++            lv_obj_set_style_img_opa((lv_obj_t *) obj, (lv_opa_t) v, 0);
++        });
++        lv_anim_start(&respiration);
++    });
++    lv_anim_start(&apparition);
++
++    // le splash est détruit au passage à l'écran suivant : sans cela, la respiration continuerait
++    // sur un objet qui n'existe plus
++    lv_obj_add_event_cb(ui_Splash2, [](lv_event_t *e) {
++        lv_anim_del(lv_event_get_user_data(e), NULL);
++    }, LV_EVENT_DELETE, ui_imgEmbleme);
+ }
+ 
+ bool UI::isGenericTheme() const
+@@ -224,8 +295,8 @@ void UI::portalScreenInit(void)
+     ui_lbSSID = lv_label_create(ui_PortalScreen);
+     lv_obj_set_width(ui_lbSSID, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbSSID, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbSSID, 75);
+-    lv_obj_set_y(ui_lbSSID, 52);
++    lv_obj_set_x(ui_lbSSID, scale_x(75));
++    lv_obj_set_y(ui_lbSSID, scale_y(52));
+     lv_obj_set_align(ui_lbSSID, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lbSSID, "NERDAXE_XXXX");
+     lv_obj_set_style_text_color(ui_lbSSID, lv_color_hex(0xDEDADE), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -256,56 +327,56 @@ void UI::miningScreenInit(void)
+     ui_lbVinput = lv_label_create(ui_MiningScreen);
+     lv_obj_set_width(ui_lbVinput, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbVinput, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbVinput, 234);
+-    lv_obj_set_y(ui_lbVinput, -34);
++    lv_obj_set_x(ui_lbVinput, scale_x(234));
++    lv_obj_set_y(ui_lbVinput, scale_y(-34));
+     lv_obj_set_align(ui_lbVinput, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lbVinput, "0V");
+     lv_obj_set_style_text_color(ui_lbVinput, lv_color_hex(0xDEDADE), LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_opa(ui_lbVinput, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_align(ui_lbVinput, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN | LV_STATE_DEFAULT);
+-    lv_obj_set_style_text_font(ui_lbVinput, &ui_font_OpenSansBold14, LV_PART_MAIN | LV_STATE_DEFAULT);
++    lv_obj_set_style_text_font(ui_lbVinput, UI_FONT_STAT_L, LV_PART_MAIN | LV_STATE_DEFAULT);
+ 
+     ui_lbVcore = lv_label_create(ui_MiningScreen);
+     lv_obj_set_width(ui_lbVcore, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbVcore, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbVcore, 234);
+-    lv_obj_set_y(ui_lbVcore, -12);
++    lv_obj_set_x(ui_lbVcore, scale_x(234));
++    lv_obj_set_y(ui_lbVcore, scale_y(-12));
+     lv_obj_set_align(ui_lbVcore, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lbVcore, "0mV");
+     lv_obj_set_style_text_color(ui_lbVcore, lv_color_hex(0xDEDEDE), LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_opa(ui_lbVcore, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_align(ui_lbVcore, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN | LV_STATE_DEFAULT);
+-    lv_obj_set_style_text_font(ui_lbVcore, &ui_font_OpenSansBold14, LV_PART_MAIN | LV_STATE_DEFAULT);
++    lv_obj_set_style_text_font(ui_lbVcore, UI_FONT_STAT_L, LV_PART_MAIN | LV_STATE_DEFAULT);
+ 
+     ui_lbIntensidad = lv_label_create(ui_MiningScreen);
+     lv_obj_set_width(ui_lbIntensidad, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbIntensidad, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbIntensidad, 234);
+-    lv_obj_set_y(ui_lbIntensidad, 10);
++    lv_obj_set_x(ui_lbIntensidad, scale_x(234));
++    lv_obj_set_y(ui_lbIntensidad, scale_y(10));
+     lv_obj_set_align(ui_lbIntensidad, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lbIntensidad, "0.000mA");
+     lv_obj_set_style_text_color(ui_lbIntensidad, lv_color_hex(0xDEDEDE), LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_opa(ui_lbIntensidad, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_align(ui_lbIntensidad, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN | LV_STATE_DEFAULT);
+-    lv_obj_set_style_text_font(ui_lbIntensidad, &ui_font_OpenSansBold14, LV_PART_MAIN | LV_STATE_DEFAULT);
++    lv_obj_set_style_text_font(ui_lbIntensidad, UI_FONT_STAT_L, LV_PART_MAIN | LV_STATE_DEFAULT);
+ 
+     ui_lbPower = lv_label_create(ui_MiningScreen);
+     lv_obj_set_width(ui_lbPower, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbPower, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbPower, 234);
+-    lv_obj_set_y(ui_lbPower, 32);
++    lv_obj_set_x(ui_lbPower, scale_x(234));
++    lv_obj_set_y(ui_lbPower, scale_y(32));
+     lv_obj_set_align(ui_lbPower, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lbPower, "0W");
+     lv_obj_set_style_text_color(ui_lbPower, lv_color_hex(0xDEDEDE), LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_opa(ui_lbPower, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_align(ui_lbPower, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN | LV_STATE_DEFAULT);
+-    lv_obj_set_style_text_font(ui_lbPower, &ui_font_OpenSansBold14, LV_PART_MAIN | LV_STATE_DEFAULT);
++    lv_obj_set_style_text_font(ui_lbPower, UI_FONT_STAT_L, LV_PART_MAIN | LV_STATE_DEFAULT);
+ 
+     ui_lbEficiency = lv_label_create(ui_MiningScreen);
+     lv_obj_set_width(ui_lbEficiency, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbEficiency, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbEficiency, -43);
+-    lv_obj_set_y(ui_lbEficiency, 61);
++    lv_obj_set_x(ui_lbEficiency, scale_x(-43));
++    lv_obj_set_y(ui_lbEficiency, scale_y(61));
+     lv_obj_set_align(ui_lbEficiency, LV_ALIGN_RIGHT_MID);
+     lv_label_set_text(ui_lbEficiency, "0.0");
+     lv_obj_set_style_text_color(ui_lbEficiency, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -316,56 +387,56 @@ void UI::miningScreenInit(void)
+     ui_lbTemp = lv_label_create(ui_MiningScreen);
+     lv_obj_set_width(ui_lbTemp, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbTemp, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbTemp, -139);
+-    lv_obj_set_y(ui_lbTemp, 24);
++    lv_obj_set_x(ui_lbTemp, scale_x(-139));
++    lv_obj_set_y(ui_lbTemp, scale_y(24));
+     lv_obj_set_align(ui_lbTemp, LV_ALIGN_RIGHT_MID);
+     lv_label_set_text(ui_lbTemp, "20");
+     lv_obj_set_style_text_color(ui_lbTemp, lv_color_hex(0xDEDADE), LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_opa(ui_lbTemp, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_align(ui_lbTemp, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN | LV_STATE_DEFAULT);
+-    lv_obj_set_style_text_font(ui_lbTemp, &ui_font_OpenSansBold14, LV_PART_MAIN | LV_STATE_DEFAULT);
++    lv_obj_set_style_text_font(ui_lbTemp, UI_FONT_STAT_L, LV_PART_MAIN | LV_STATE_DEFAULT);
+ 
+     ui_lbTime = lv_label_create(ui_MiningScreen);
+     lv_obj_set_width(ui_lbTime, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbTime, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbTime, -190);
+-    lv_obj_set_y(ui_lbTime, 0);
++    lv_obj_set_x(ui_lbTime, scale_x(-190));
++    lv_obj_set_y(ui_lbTime, scale_y(0));
+     lv_obj_set_align(ui_lbTime, LV_ALIGN_RIGHT_MID);
+     lv_label_set_text(ui_lbTime, "0d 0h 0m");
+     lv_obj_set_style_text_color(ui_lbTime, lv_color_hex(0xDEEE00), LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_opa(ui_lbTime, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_align(ui_lbTime, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN | LV_STATE_DEFAULT);
+-    lv_obj_set_style_text_font(ui_lbTime, &ui_font_OpenSansBold13, LV_PART_MAIN | LV_STATE_DEFAULT);
++    lv_obj_set_style_text_font(ui_lbTime, UI_FONT_STAT_M, LV_PART_MAIN | LV_STATE_DEFAULT);
+ 
+     ui_lbIP = lv_label_create(ui_MiningScreen);
+     lv_obj_set_width(ui_lbIP, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbIP, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbIP, -16);
+-    lv_obj_set_y(ui_lbIP, -77);
++    lv_obj_set_x(ui_lbIP, scale_x(-16));
++    lv_obj_set_y(ui_lbIP, scale_y(-77));
+     lv_obj_set_align(ui_lbIP, LV_ALIGN_CENTER);
+     lv_label_set_text(ui_lbIP, "0.0.0.0");
+     lv_obj_set_style_text_color(ui_lbIP, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_opa(ui_lbIP, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_align(ui_lbIP, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN | LV_STATE_DEFAULT);
+-    lv_obj_set_style_text_font(ui_lbIP, &lv_font_montserrat_10, LV_PART_MAIN | LV_STATE_DEFAULT);
++    lv_obj_set_style_text_font(ui_lbIP, UI_FONT_IP, LV_PART_MAIN | LV_STATE_DEFAULT);
+ 
+     ui_lbBestDifficulty = lv_label_create(ui_MiningScreen);
+     lv_obj_set_width(ui_lbBestDifficulty, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbBestDifficulty, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbBestDifficulty, 34);
+-    lv_obj_set_y(ui_lbBestDifficulty, 21);
++    lv_obj_set_x(ui_lbBestDifficulty, scale_x(34));
++    lv_obj_set_y(ui_lbBestDifficulty, scale_y(21));
+     lv_obj_set_align(ui_lbBestDifficulty, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lbBestDifficulty, "0M");
+     lv_obj_set_style_text_color(ui_lbBestDifficulty, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_opa(ui_lbBestDifficulty, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_align(ui_lbBestDifficulty, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN | LV_STATE_DEFAULT);
+-    lv_obj_set_style_text_font(ui_lbBestDifficulty, &ui_font_OpenSansBold14, LV_PART_MAIN | LV_STATE_DEFAULT);
++    lv_obj_set_style_text_font(ui_lbBestDifficulty, UI_FONT_STAT_L, LV_PART_MAIN | LV_STATE_DEFAULT);
+ 
+     ui_lbHashrate = lv_label_create(ui_MiningScreen);
+     lv_obj_set_width(ui_lbHashrate, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbHashrate, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbHashrate, -208);
+-    lv_obj_set_y(ui_lbHashrate, 59);
++    lv_obj_set_x(ui_lbHashrate, scale_x(-208));
++    lv_obj_set_y(ui_lbHashrate, scale_y(59));
+     lv_obj_set_align(ui_lbHashrate, LV_ALIGN_RIGHT_MID);
+     lv_label_set_text(ui_lbHashrate, "0,0");
+     lv_obj_set_style_text_color(ui_lbHashrate, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -376,45 +447,666 @@ void UI::miningScreenInit(void)
+     ui_lbRPM = lv_label_create(ui_MiningScreen);
+     lv_obj_set_width(ui_lbRPM, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbRPM, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbRPM, 20);
+-    lv_obj_set_y(ui_lbRPM, -9);
++    lv_obj_set_x(ui_lbRPM, scale_x(20));
++    lv_obj_set_y(ui_lbRPM, scale_y(-9));
+     lv_obj_set_align(ui_lbRPM, LV_ALIGN_CENTER);
+     lv_label_set_text(ui_lbRPM, "0");
+     lv_obj_set_style_text_color(ui_lbRPM, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_opa(ui_lbRPM, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_align(ui_lbRPM, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN | LV_STATE_DEFAULT);
+-    lv_obj_set_style_text_font(ui_lbRPM, &ui_font_OpenSansBold13, LV_PART_MAIN | LV_STATE_DEFAULT);
++    lv_obj_set_style_text_font(ui_lbRPM, UI_FONT_STAT_M, LV_PART_MAIN | LV_STATE_DEFAULT);
+ 
+     ui_lbASIC = lv_label_create(ui_MiningScreen);
+     lv_obj_set_width(ui_lbASIC, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbASIC, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbASIC, 111);
+-    lv_obj_set_y(ui_lbASIC, -66);
++    lv_obj_set_x(ui_lbASIC, scale_x(111));
++    lv_obj_set_y(ui_lbASIC, scale_y(-66));
+     lv_obj_set_align(ui_lbASIC, LV_ALIGN_CENTER);
+     lv_label_set_text(ui_lbASIC, m_board->getAsicModel());
+     lv_obj_set_style_text_color(ui_lbASIC, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_opa(ui_lbASIC, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_set_style_text_align(ui_lbASIC, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN | LV_STATE_DEFAULT);
+-    lv_obj_set_style_text_font(ui_lbASIC, &ui_font_OpenSansBold14, LV_PART_MAIN | LV_STATE_DEFAULT);
++    lv_obj_set_style_text_font(ui_lbASIC, UI_FONT_STAT_L, LV_PART_MAIN | LV_STATE_DEFAULT);
+     lv_obj_add_event_cb(ui_MiningScreen, on_screen_loaded, LV_EVENT_SCREEN_LOADED, m_display);
+ 
+     ui_imgNet = lv_img_create(ui_MiningScreen);
+     lv_img_set_src(ui_imgNet, &ui_img_wifi_png);  // default
+ 
+-    lv_obj_set_width(ui_imgNet, 14);
+-    lv_obj_set_height(ui_imgNet, 14);
++    // lv_obj_set_width/height would just stretch the object's clip box, not
++    // resample the image, and tiles the source pixels. Zoom actually scales
++    // the pixel content; identity (256) on the default 320x170 screen.
++    lv_img_set_zoom(ui_imgNet, (lv_coord_t) (256.0f * ((float) TDISPLAYS3_LCD_H_RES / 320.0f)));
+ 
+-    lv_obj_set_x(ui_imgNet, 41+7);
+-    lv_obj_set_y(ui_imgNet, -83+7);
++    lv_obj_set_x(ui_imgNet, scale_x(41+7));
++    lv_obj_set_y(ui_imgNet, scale_y(-83+7));
+     lv_obj_set_align(ui_imgNet, LV_ALIGN_CENTER);
+ 
+     lv_obj_clear_flag(ui_imgNet, LV_OBJ_FLAG_SCROLLABLE);
+ 
+     // lv_obj_add_event_cb(ui_MiningScreen, ui_event_MiningScreen, LV_EVENT_ALL, NULL);
+ 
++    // Logo de la pool en TROIS calques, mesurés et découpés :
++    //   le cadre (avec ses quatre pattes de fixation) et les flammes sont FIXES ;
++    //   seules les pales tournent ;
++    //   le ₿ du moyeu est fixe, posé par-dessus.
++    // Les versions précédentes faisaient tourner le cadre, ce qui n'existe sur aucun ventilateur.
++    LV_IMG_DECLARE(ui_img_NerdQaxePlus2_pool_cadre_png);
++    lv_obj_t *cadre = lv_img_create(ui_MiningScreen);
++    lv_img_set_src(cadre, &ui_img_NerdQaxePlus2_pool_cadre_png);
++    lv_obj_set_pos(cadre, 55, 12);   // remonté : le timer occupe y=150-170
++    lv_obj_clear_flag(cadre, LV_OBJ_FLAG_SCROLLABLE);
++
++    LV_IMG_DECLARE(ui_img_NerdQaxePlus2_pool_pales_png);
++    ui_imgPoolLogo = lv_img_create(ui_MiningScreen);
++    lv_img_set_src(ui_imgPoolLogo, &ui_img_NerdQaxePlus2_pool_pales_png);
++    lv_img_set_pivot(ui_imgPoolLogo, 59, 72);      // centre du moyeu, à l'échelle finale
++    lv_obj_set_pos(ui_imgPoolLogo, 55, 12);
++    lv_obj_clear_flag(ui_imgPoolLogo, LV_OBJ_FLAG_SCROLLABLE);
++
++    lv_anim_t rotation;
++    lv_anim_init(&rotation);
++    lv_anim_set_var(&rotation, ui_imgPoolLogo);
++    lv_anim_set_values(&rotation, 0, 3600);        // LVGL exprime les angles en dixièmes de degré
++    lv_anim_set_time(&rotation, 4000);             // un tour en 4 s
++    lv_anim_set_path_cb(&rotation, lv_anim_path_linear);
++    lv_anim_set_repeat_count(&rotation, LV_ANIM_REPEAT_INFINITE);
++    lv_anim_set_exec_cb(&rotation, [](void *obj, int32_t v) {
++        lv_img_set_angle((lv_obj_t *) obj, (int16_t) v);
++    });
++    ui_animVentilo = lv_anim_start(&rotation);
++
++    // les flammes scintillent : légère variation d'opacité du calque fixe, comme un feu
++    lv_anim_t scintillement;
++    lv_anim_init(&scintillement);
++    lv_anim_set_var(&scintillement, cadre);
++    lv_anim_set_values(&scintillement, 210, 255);
++    lv_anim_set_time(&scintillement, 700);
++    lv_anim_set_playback_time(&scintillement, 900);
++    lv_anim_set_repeat_count(&scintillement, LV_ANIM_REPEAT_INFINITE);
++    lv_anim_set_path_cb(&scintillement, lv_anim_path_ease_in_out);
++    lv_anim_set_exec_cb(&scintillement, [](void *obj, int32_t v) {
++        lv_obj_set_style_img_opa((lv_obj_t *) obj, (lv_opa_t) v, 0);
++    });
++    lv_anim_start(&scintillement);
++
++    // Le ₿ du moyeu reste FIXE pendant que le ventilateur tourne : un symbole qui pivote serait
++    // illisible. Il est mesuré au diamètre du moyeu (43 px) et posé au centre exact du disque,
++    // donc il masque celui qui tourne dessous.
++    LV_IMG_DECLARE(ui_img_NerdQaxePlus2_btc_fixe_png);
++    lv_obj_t *btcFixe = lv_img_create(ui_MiningScreen);
++    lv_img_set_src(btcFixe, &ui_img_NerdQaxePlus2_btc_fixe_png);
++    lv_obj_set_pos(btcFixe, 97, 67);   // suit le moyeu, remonté comme les calques
++    lv_obj_clear_flag(btcFixe, LV_OBJ_FLAG_SCROLLABLE);
++
++    // le ₿ du moyeu respire lentement : pulsation d'échelle, sans changer d'image, donc sans
++    // lecture de flash pendant le rafraîchissement (c'est ce qui provoquait le panic)
++    lv_anim_t respiration;
++    lv_anim_init(&respiration);
++    lv_anim_set_var(&respiration, btcFixe);
++    lv_anim_set_values(&respiration, 256, 286);      // 100 % -> 112 %
++    lv_anim_set_time(&respiration, 1600);
++    lv_anim_set_playback_time(&respiration, 1600);
++    lv_anim_set_repeat_count(&respiration, LV_ANIM_REPEAT_INFINITE);
++    lv_anim_set_path_cb(&respiration, lv_anim_path_ease_in_out);
++    lv_anim_set_exec_cb(&respiration, [](void *obj, int32_t v) {
++        lv_img_set_zoom((lv_obj_t *) obj, (uint16_t) v);
++    });
++    lv_anim_start(&respiration);
++
+     addMiningScreenOverlays();
+ }
+ 
++// Écran « pool » : ce que voit la pool pour toute l'adresse, pas seulement cette machine.
++// Les valeurs viennent de POOL_STATS, alimenté en HTTPS par la machine elle-même.
++// La dalle interprète les octets en BGR : le driver de flush envoie le tampon LVGL tel quel,
++// sans conversion. Les images sont donc encodées en BGR, et les couleurs de code doivent l'être
++// aussi — sinon l'orange 0xF7931A s'affiche bleu. Cette fonction échange rouge et bleu.
++static inline lv_color_t teinte(uint32_t rvb)
++{
++    return lv_color_hex(((rvb & 0xFF) << 16) | (rvb & 0xFF00) | ((rvb >> 16) & 0xFF));
++}
++
++void UI::ajusterVitesseVentilateur(int rpm)
++{
++    if (!ui_animVentilo || rpm <= 0) {
++        return;
++    }
++    // Un vrai ventilateur accélère avec le régime : 2 000 tr/min -> 7 s/tour, 4 000 -> 2 s.
++    // On borne pour qu'un RPM aberrant ne fige pas l'animation ni ne la rende invisible.
++    int duree = 12000 - (int) (rpm * 2.5);
++    if (duree < 1500) {
++        duree = 1500;
++    }
++    if (duree > 8000) {
++        duree = 8000;
++    }
++    if (abs((int) ui_animVentilo->time - duree) > 300) {   // on ne retaille pas pour rien
++        ui_animVentilo->time = (uint32_t) duree;
++    }
++}
++
++void UI::poolScreenInit(void)
++{
++    ui_PoolScreen = lv_obj_create(NULL);
++    lv_obj_set_style_bg_color(ui_PoolScreen, teinte(0x0A0B0D), LV_PART_MAIN | LV_STATE_DEFAULT);
++    lv_obj_set_style_bg_opa(ui_PoolScreen, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
++    lv_obj_clear_flag(ui_PoolScreen, LV_OBJ_FLAG_SCROLLABLE);
++
++    // ---------------- bandeau : logo et identité de la pool
++    // image déjà réduite à 72x79 : lv_img_set_zoom agrandit autour du centre en gardant la
++    // taille d'origine de l'objet, ce qui décalait le contenu de ~40 px et le sortait du coin
++    LV_IMG_DECLARE(ui_img_NerdQaxePlus2_pool_logo72_png);
++    lv_obj_t *logo = lv_img_create(ui_PoolScreen);
++    lv_img_set_src(logo, &ui_img_NerdQaxePlus2_pool_logo72_png);
++    lv_obj_set_pos(logo, 16, 6);
++    lv_obj_clear_flag(logo, LV_OBJ_FLAG_SCROLLABLE);
++
++    lv_obj_t *titre = lv_label_create(ui_PoolScreen);
++    lv_label_set_text(titre, "LES CHAUFFAGISTES");
++    lv_obj_set_style_text_color(titre, teinte(0xF2F3F5), 0);
++    lv_obj_set_style_text_font(titre, &ui_font_OpenSansBold24, 0);
++    lv_obj_set_pos(titre, 100, 12);
++
++    lv_obj_t *sous = lv_label_create(ui_PoolScreen);
++    lv_label_set_text(sous, "chauffagistes-pool.fr");
++    lv_obj_set_style_text_color(sous, teinte(0x96A0AC), 0);
++    lv_obj_set_style_text_font(sous, &ui_font_OpenSansBold14, 0);
++    lv_obj_set_pos(sous, 102, 40);
++
++    ui_lbAlerte = lv_label_create(ui_PoolScreen);
++    lv_label_set_text(ui_lbAlerte, "");
++    lv_obj_set_style_text_color(ui_lbAlerte, teinte(0xE74C3C), 0);
++    lv_obj_set_style_text_font(ui_lbAlerte, &ui_font_OpenSansBold14, 0);
++    lv_obj_set_pos(ui_lbAlerte, 360, 14);
++
++    ui_lbPoolWorkers = lv_label_create(ui_PoolScreen);
++    lv_label_set_text(ui_lbPoolWorkers, "-- machines sur mon adresse");
++    lv_obj_set_style_text_color(ui_lbPoolWorkers, teinte(0xF7931A), 0);
++    lv_obj_set_style_text_font(ui_lbPoolWorkers, &ui_font_OpenSansBold14, 0);
++    lv_obj_set_pos(ui_lbPoolWorkers, 102, 60);
++
++    lv_obj_t *filet = lv_obj_create(ui_PoolScreen);
++    lv_obj_set_size(filet, 448, 1);
++    lv_obj_set_pos(filet, 16, 86);
++    lv_obj_set_style_bg_color(filet, teinte(0x2A2E34), 0);
++    lv_obj_set_style_border_width(filet, 0, 0);
++    lv_obj_set_style_radius(filet, 0, 0);
++
++    // ---------------- KPI de gauche : total du parc
++    lv_obj_t *lbTotal = lv_label_create(ui_PoolScreen);
++    lv_label_set_text(lbTotal, "TOTAL DU PARC · 1 MINUTE");
++    lv_obj_set_style_text_color(lbTotal, teinte(0xAAB2BC), 0);
++    lv_obj_set_style_text_font(lbTotal, &ui_font_OpenSansBold13, 0);
++    lv_obj_set_pos(lbTotal, 16, 92);
++
++    // Nombre et unité dans UN MÊME bloc de texte : l'unité suit la largeur du nombre, donc plus
++    // aucun décalage quand le total passe de 3 à 4 chiffres. Deux labels séparés, avec une
++    // position fixe pour l'unité, finissaient par se chevaucher.
++    ui_spanPool = lv_spangroup_create(ui_PoolScreen);
++    lv_obj_set_pos(ui_spanPool, 14, 104);
++    lv_obj_set_size(ui_spanPool, 310, 66);
++    lv_spangroup_set_mode(ui_spanPool, LV_SPAN_MODE_BREAK);
++
++    ui_spanValeur = lv_spangroup_new_span(ui_spanPool);
++    lv_span_set_text(ui_spanValeur, "--");
++    lv_style_set_text_font(&ui_spanValeur->style, &ui_font_OpenSansBold45);
++    lv_style_set_text_color(&ui_spanValeur->style, teinte(0xF2F3F5));
++
++    ui_spanUnite = lv_spangroup_new_span(ui_spanPool);
++    lv_span_set_text(ui_spanUnite, " TH/s");
++    lv_style_set_text_font(&ui_spanUnite->style, &ui_font_OpenSansBold24);
++    lv_style_set_text_color(&ui_spanUnite->style, teinte(0xF7931A));
++    lv_spangroup_refr_mode(ui_spanPool);
++
++    // ---------------- KPI de droite : record, cette machine
++    lv_obj_t *lbRecord = lv_label_create(ui_PoolScreen);
++    lv_label_set_text(lbRecord, "RECORD DE DIFFICULTE");
++    lv_obj_set_style_text_color(lbRecord, teinte(0xAAB2BC), 0);
++    lv_obj_set_style_text_font(lbRecord, &ui_font_OpenSansBold13, 0);
++    lv_obj_set_pos(lbRecord, 262, 92);
++
++    ui_lbPoolRecord = lv_label_create(ui_PoolScreen);
++    lv_label_set_text(ui_lbPoolRecord, "--");
++    lv_obj_set_style_text_color(ui_lbPoolRecord, teinte(0xF2F3F5), 0);
++    lv_obj_set_style_text_font(ui_lbPoolRecord, &ui_font_OpenSansBold24, 0);
++    lv_obj_set_pos(ui_lbPoolRecord, 262, 108);
++
++    ui_lbPoolLocal = lv_label_create(ui_PoolScreen);
++    lv_label_set_text(ui_lbPoolLocal, "cette machine : --");
++    lv_obj_set_style_text_color(ui_lbPoolLocal, teinte(0x78C878), 0);
++    lv_obj_set_style_text_font(ui_lbPoolLocal, &ui_font_OpenSansBold14, 0);
++    lv_obj_set_pos(ui_lbPoolLocal, 262, 144);
++
++    // ---------------- graphique 1 : profil des cinq fenêtres, en barres
++    lv_obj_t *titreProfil = lv_label_create(ui_PoolScreen);
++    lv_label_set_text(titreProfil, "PROFIL DU PARC");   // raccourci : la ligne porte aussi le bloc
++    lv_obj_set_style_text_color(titreProfil, teinte(0xAAB2BC), 0);
++    lv_obj_set_style_text_font(titreProfil, &ui_font_OpenSansBold13, 0);
++    lv_obj_set_pos(titreProfil, 16, 166);
++
++    ui_lbSats = lv_label_create(ui_PoolScreen);
++    lv_label_set_text(ui_lbSats, "--");
++    lv_obj_set_style_text_color(ui_lbSats, teinte(0x78C878), 0);
++    lv_obj_set_style_text_font(ui_lbSats, &ui_font_OpenSansBold13, 0);
++    lv_obj_set_pos(ui_lbSats, 250, 166);   // décalé à gauche : le texte du bloc est long
++
++    ui_chartProfil = lv_chart_create(ui_PoolScreen);
++    lv_obj_set_size(ui_chartProfil, 448, 42);
++    lv_obj_set_pos(ui_chartProfil, 16, 182);
++    lv_chart_set_type(ui_chartProfil, LV_CHART_TYPE_BAR);
++    lv_chart_set_point_count(ui_chartProfil, 5);
++    lv_chart_set_range(ui_chartProfil, LV_CHART_AXIS_PRIMARY_Y, 0, 400);
++    // jamais 1 en premier argument : LVGL calcule h*i/(hdiv_cnt-1), donc 1 provoque une
++    // division par zéro dans draw_div_lines (panic constaté, pile addr2line a tranché)
++    lv_chart_set_div_line_count(ui_chartProfil, 2, 0);
++    ui_serieProfil = lv_chart_add_series(ui_chartProfil, teinte(0xF7931A), LV_CHART_AXIS_PRIMARY_Y);
++    lv_obj_set_style_bg_opa(ui_chartProfil, 0, LV_PART_MAIN);
++    lv_obj_set_style_border_width(ui_chartProfil, 0, LV_PART_MAIN);
++    lv_obj_set_style_line_color(ui_chartProfil, teinte(0x252A30), LV_PART_MAIN);
++    lv_obj_set_style_pad_all(ui_chartProfil, 0, LV_PART_MAIN);
++    lv_obj_set_style_radius(ui_chartProfil, 0, LV_PART_ITEMS);
++    lv_obj_set_style_bg_color(ui_chartProfil, teinte(0xF7931A), LV_PART_ITEMS);
++    lv_obj_set_style_border_width(ui_chartProfil, 0, LV_PART_ITEMS);
++
++    static const char *FENETRES[5] = {"1m", "5m", "1h", "1d", "7d"};
++    for (int i = 0; i < 5; i++) {
++        ui_lbProfil[i] = lv_label_create(ui_PoolScreen);
++        lv_label_set_text(ui_lbProfil[i], FENETRES[i]);
++        lv_obj_set_style_text_color(ui_lbProfil[i], teinte(0x8A929C), 0);
++        lv_obj_set_style_text_font(ui_lbProfil[i], &ui_font_OpenSansBold13, 0);
++        lv_obj_set_pos(ui_lbProfil[i], 22 + i * 90, 225);
++    }
++
++    // ---------------- graphique 2 : évolution dans le temps, en courbe
++    lv_obj_t *titreHisto = lv_label_create(ui_PoolScreen);
++    lv_label_set_text(titreHisto, "EVOLUTION · 2 HEURES");
++    lv_obj_set_style_text_color(titreHisto, teinte(0xAAB2BC), 0);
++    lv_obj_set_style_text_font(titreHisto, &ui_font_OpenSansBold13, 0);
++    lv_obj_set_pos(titreHisto, 16, 240);
++
++    ui_chartHisto = lv_chart_create(ui_PoolScreen);
++    lv_obj_set_size(ui_chartHisto, 448, 32);
++    lv_obj_set_pos(ui_chartHisto, 16, 256);
++    lv_chart_set_type(ui_chartHisto, LV_CHART_TYPE_LINE);
++    lv_chart_set_point_count(ui_chartHisto, 120);
++    lv_chart_set_range(ui_chartHisto, LV_CHART_AXIS_PRIMARY_Y, 0, 400);
++    lv_chart_set_div_line_count(ui_chartHisto, 2, 3);
++    ui_serieHisto = lv_chart_add_series(ui_chartHisto, teinte(0xF7931A), LV_CHART_AXIS_PRIMARY_Y);
++    lv_obj_set_style_bg_opa(ui_chartHisto, 0, LV_PART_MAIN);
++    lv_obj_set_style_border_width(ui_chartHisto, 0, LV_PART_MAIN);
++    lv_obj_set_style_line_color(ui_chartHisto, teinte(0x252A30), LV_PART_MAIN);
++    lv_obj_set_style_pad_all(ui_chartHisto, 0, LV_PART_MAIN);
++    lv_obj_set_style_size(ui_chartHisto, 2, LV_PART_INDICATOR);   // épaisseur du trait
++    lv_obj_set_style_bg_opa(ui_chartHisto, 0, LV_PART_ITEMS);
++
++    // ---------------- pied : fraîcheur de la donnée
++    ui_lbPoolAge = lv_label_create(ui_PoolScreen);
++    lv_label_set_text(ui_lbPoolAge, "en attente de la pool...");
++    lv_obj_set_style_text_color(ui_lbPoolAge, teinte(0x6E7681), 0);
++    lv_obj_set_style_text_font(ui_lbPoolAge, &ui_font_OpenSansBold13, 0);
++    lv_obj_set_pos(ui_lbPoolAge, 16, 294);
++
++    ui_lbLuck = lv_label_create(ui_PoolScreen);
++    lv_label_set_text(ui_lbLuck, "");
++    lv_obj_set_style_text_color(ui_lbLuck, teinte(0x96A0AC), 0);
++    lv_obj_set_style_text_font(ui_lbLuck, &ui_font_OpenSansBold13, 0);
++    lv_obj_set_pos(ui_lbLuck, 168, 294);
++
++    // barre de fraîcheur : elle se vide entre deux réponses, on sait ainsi quand la donnée
++    // va se rafraîchir au lieu de se demander si l'écran est figé
++    ui_barFraicheur = lv_bar_create(ui_PoolScreen);
++    lv_obj_set_size(ui_barFraicheur, 64, 5);
++    lv_obj_set_pos(ui_barFraicheur, 400, 299);
++    lv_bar_set_range(ui_barFraicheur, 0, 60);
++    lv_bar_set_value(ui_barFraicheur, 60, LV_ANIM_OFF);
++    lv_obj_set_style_bg_color(ui_barFraicheur, teinte(0x22262B), LV_PART_MAIN);
++    lv_obj_set_style_bg_color(ui_barFraicheur, teinte(0xF7931A), LV_PART_INDICATOR);
++    lv_obj_set_style_radius(ui_barFraicheur, 0, LV_PART_MAIN);
++    lv_obj_set_style_radius(ui_barFraicheur, 0, LV_PART_INDICATOR);
++
++    // ---------------- éclair vert quand un share est accepté
++    // créé en dernier : il passe donc au-dessus de tout
++    ui_rectFlash = lv_obj_create(ui_PoolScreen);
++    lv_obj_set_size(ui_rectFlash, 480, 320);
++    lv_obj_set_pos(ui_rectFlash, 0, 0);
++    lv_obj_set_style_bg_color(ui_rectFlash, teinte(0x2ECC71), 0);
++    lv_obj_set_style_bg_opa(ui_rectFlash, LV_OPA_TRANSP, 0);
++    lv_obj_set_style_border_width(ui_rectFlash, 0, 0);
++    lv_obj_set_style_radius(ui_rectFlash, 0, 0);
++    lv_obj_clear_flag(ui_rectFlash, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_add_flag(ui_rectFlash, LV_OBJ_FLAG_CLICKABLE & 0);
++    lv_obj_clear_flag(ui_rectFlash, LV_OBJ_FLAG_CLICKABLE);
++
++    // rafraîchissement : on relit POOL_STATS, jamais le réseau — pas de blocage possible ici
++    ui_timerPool = lv_timer_create([](lv_timer_t *t) {
++        UI *ui = (UI *) t->user_data;
++        if (!ui) {
++            return;
++        }
++        if (!POOL_STATS.valide()) {
++            lv_label_set_text(ui->ui_lbPoolAge, "en attente de la pool...");
++            return;
++        }
++        char tampon[64];
++
++        // ---- le grand chiffre s'incrémente au lieu de sauter
++        double total = POOL_STATS.totalThs();
++        if (total >= 0 && fabs(total - ui->ui_dernierTotal) > 0.4) {
++            lv_anim_t a;
++            lv_anim_init(&a);
++            lv_anim_set_var(&a, ui);
++            lv_anim_set_values(&a, (int32_t) (ui->ui_dernierTotal < 0 ? 0 : ui->ui_dernierTotal),
++                               (int32_t) total);
++            lv_anim_set_time(&a, 650);
++            lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
++            lv_anim_set_exec_cb(&a, [](void *var, int32_t v) {
++                UI *u = (UI *) var;
++                char txt[16];
++                snprintf(txt, sizeof(txt), "%d", (int) v);
++                lv_span_set_text(u->ui_spanValeur, txt);
++                lv_spangroup_refr_mode(u->ui_spanPool);
++                lv_obj_invalidate(u->ui_spanPool);
++            });
++            lv_anim_start(&a);
++            ui->ui_dernierTotal = total;
++        }
++
++        snprintf(tampon, sizeof(tampon), "%d machines sur mon adresse", POOL_STATS.workers());
++        lv_label_set_text(ui->ui_lbPoolWorkers, tampon);
++
++        snprintf(tampon, sizeof(tampon), "%.1f G", POOL_STATS.bestShareG());
++        lv_label_set_text(ui->ui_lbPoolRecord, tampon);
++
++        // cette machine : hashrate lu localement, et celui que la pool lui attribue
++        if (POOL_STATS.workerLocalThs() > 0) {
++            snprintf(tampon, sizeof(tampon), "pool %.2f / local %.2f TH/s",
++                     POOL_STATS.workerLocalThs(), (double) HASHRATE_MONITOR.getHashrate() / 1000.0);
++        } else {
++            snprintf(tampon, sizeof(tampon), "cette machine : %.2f TH/s",
++                     (double) HASHRATE_MONITOR.getHashrate() / 1000.0);
++        }
++        lv_label_set_text(ui->ui_lbPoolLocal, tampon);
++
++        // ---- profil : les cinq fenêtres, barres qui poussent à l'apparition
++        int cibles[5] = {(int) POOL_STATS.totalThs(), (int) POOL_STATS.ths5m(),
++                         (int) POOL_STATS.ths1h(), (int) POOL_STATS.ths1d(), (int) POOL_STATS.ths7d()};
++        static const char *FEN[5] = {"1m", "5m", "1h", "1d", "7d"};
++        for (int i = 0; i < 5; i++) {
++            snprintf(tampon, sizeof(tampon), "%s %dT", FEN[i], cibles[i] > 0 ? cibles[i] : 0);
++            lv_label_set_text(ui->ui_lbProfil[i], tampon);
++        }
++        int hauteurMax = 10;
++        for (int i = 0; i < 5; i++) {
++            if (cibles[i] > hauteurMax) {
++                hauteurMax = cibles[i];
++            }
++        }
++        lv_chart_set_range(ui->ui_chartProfil, LV_CHART_AXIS_PRIMARY_Y, 0, hauteurMax + 20);
++        lv_chart_set_all_value(ui->ui_chartProfil, ui->ui_serieProfil, 0);
++        for (int i = 0; i < 5; i++) {
++            lv_chart_set_value_by_id(ui->ui_chartProfil, ui->ui_serieProfil, i, cibles[i]);
++        }
++        lv_chart_refresh(ui->ui_chartProfil);
++
++        // ---- évolution : l'anneau de mesures, remis à l'échelle
++        int points = POOL_STATS.pointsHistorique();
++        int sommet = 40;
++        for (int i = 0; i < points; i++) {
++            int v = POOL_STATS.historique(i);
++            if (v > sommet) {
++                sommet = v;
++            }
++        }
++        lv_chart_set_range(ui->ui_chartHisto, LV_CHART_AXIS_PRIMARY_Y, 0, sommet + 20);
++        lv_chart_set_point_count(ui->ui_chartHisto, points > 2 ? points : 2);
++        for (int i = 0; i < points; i++) {
++            lv_chart_set_value_by_id(ui->ui_chartHisto, ui->ui_serieHisto, i,
++                                     POOL_STATS.historique(i));
++        }
++        lv_chart_refresh(ui->ui_chartHisto);
++
++        // ---- éclair vert quand la somme des difficultés progresse : un share est passé
++        double parts = POOL_STATS.sharesG();
++        if (parts > 0 && ui->ui_dernieresParts > 0 && parts > ui->ui_dernieresParts) {
++            lv_anim_t f;
++            lv_anim_init(&f);
++            lv_anim_set_var(&f, ui->ui_rectFlash);
++            lv_anim_set_values(&f, 70, 0);
++            lv_anim_set_time(&f, 420);
++            lv_anim_set_exec_cb(&f, [](void *var, int32_t v) {
++                lv_obj_set_style_bg_opa((lv_obj_t *) var, (lv_opa_t) v, 0);
++            });
++            lv_anim_start(&f);
++        }
++        if (parts > 0) {
++            ui->ui_dernieresParts = parts;
++        }
++
++        // ---- en solo, il n'y a pas de paiement au prorata : la seule statistique qui compte
++        // est le temps moyen avant un bloc, et la probabilité de le toucher. On l'exprime en
++        // années (ou en jours si le parc grossit beaucoup), jamais en sats par jour.
++        double difficulte = STRATUM_MANAGER ? STRATUM_MANAGER->getNetworkDifficulty() : 0;
++        if (difficulte > 0 && POOL_STATS.totalThs() > 0) {
++            double jours = (difficulte * 4294967296.0) / (POOL_STATS.totalThs() * 1e12 * 86400.0);
++            double probaAn = 100.0 * (1.0 - exp(-365.0 / jours));
++            if (jours < 900) {
++                snprintf(tampon, sizeof(tampon), "1 bloc / %.0f j · %.1f %% sur 1 an", jours, probaAn);
++            } else {
++                snprintf(tampon, sizeof(tampon), "1 bloc / %.1f ans · %.1f %% sur 1 an",
++                         jours / 365.0, probaAn);
++            }
++            lv_label_set_text(ui->ui_lbSats, tampon);
++        } else {
++            lv_label_set_text(ui->ui_lbSats, "--");
++        }
++
++        // ---- voyant : un worker de moins, ou une température qui monte
++        int ouvriers = POOL_STATS.workers();
++        if (ui->ui_dernierWorkers > 0 && ouvriers < ui->ui_dernierWorkers) {
++            snprintf(tampon, sizeof(tampon), "WORKER PERDU (%d)", ouvriers);
++            lv_label_set_text(ui->ui_lbAlerte, tampon);
++        } else if (POWER_MANAGEMENT_MODULE.getChipTempMax() >= 62) {
++            snprintf(tampon, sizeof(tampon), "CHAUD %.0f C",
++                     (double) POWER_MANAGEMENT_MODULE.getChipTempMax());
++            lv_label_set_text(ui->ui_lbAlerte, tampon);
++        } else {
++            lv_label_set_text(ui->ui_lbAlerte, "");
++        }
++        if (ouvriers > 0) {
++            ui->ui_dernierWorkers = ouvriers;
++        }
++
++        // ---- luck de la pool : temps écoulé depuis son démarrage, rapporté au temps qu'il lui
++        // faudrait en moyenne pour trouver un bloc. Le nombre de blocs trouvés se déduit en
++        // comparant son meilleur share à la difficulté réseau : en dessous, elle n'en a aucun.
++        double ptr = POOL_STATS.poolThs();
++        int64_t runtimePool = POOL_STATS.poolRuntimeS();
++        if (difficulte > 0 && ptr > 0 && runtimePool > 0) {
++            double attendu = (difficulte * 4294967296.0) / (ptr * 1e12);
++            double luck = 100.0 * (double) runtimePool / attendu;
++            double recordPool = POOL_STATS.poolBestShareG();
++            bool blocTrouve = recordPool > 0 && (recordPool * 1e9) >= difficulte;
++            char taillePool[24];
++            if (ptr >= 1000) {
++                snprintf(taillePool, sizeof(taillePool), "%.2f PH/s", ptr / 1000.0);
++            } else {
++                snprintf(taillePool, sizeof(taillePool), "%.0f TH/s", ptr);
++            }
++            snprintf(tampon, sizeof(tampon), "pool %s · luck %.1f %% · %s", taillePool, luck,
++                     blocTrouve ? "bloc trouve" : "0 bloc");
++            lv_label_set_text(ui->ui_lbLuck, tampon);
++        } else {
++            lv_label_set_text(ui->ui_lbLuck, "");
++        }
++
++        // ---- âge de la donnée et barre de fraîcheur
++        int64_t age = (int64_t) (esp_timer_get_time() / 1000000) - POOL_STATS.derniereMaj();
++        if (age < 0) {
++            age = 0;
++        }
++        snprintf(tampon, sizeof(tampon), "mise a jour il y a %lld s", (long long) age);
++        lv_label_set_text(ui->ui_lbPoolAge, tampon);
++        int reste = 60 - (int) age;
++        lv_bar_set_value(ui->ui_barFraicheur, reste < 0 ? 0 : (reste > 60 ? 60 : reste), LV_ANIM_OFF);
++    }, 3000, this);
++}
++
++void UI::heatScreenInit(void)
++{
++    ui_HeatScreen = lv_obj_create(NULL);
++    lv_obj_set_style_bg_color(ui_HeatScreen, teinte(0x0A0B0D), LV_PART_MAIN | LV_STATE_DEFAULT);
++    lv_obj_set_style_bg_opa(ui_HeatScreen, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
++    lv_obj_clear_flag(ui_HeatScreen, LV_OBJ_FLAG_SCROLLABLE);
++
++    lv_obj_t *titre = lv_label_create(ui_HeatScreen);
++    lv_label_set_text(titre, "CHAUFFAGE");
++    lv_obj_set_style_text_color(titre, teinte(0xF2F3F5), 0);
++    lv_obj_set_style_text_font(titre, &ui_font_OpenSansBold24, 0);
++    lv_obj_set_pos(titre, 16, 12);
++
++    lv_obj_t *sous = lv_label_create(ui_HeatScreen);
++    lv_label_set_text(sous, "un mineur ne perd rien : son electricite devient de la chaleur");
++    lv_obj_set_style_text_color(sous, teinte(0x96A0AC), 0);
++    lv_obj_set_style_text_font(sous, &ui_font_OpenSansBold14, 0);
++    lv_obj_set_pos(sous, 16, 42);
++
++    lv_obj_t *filet = lv_obj_create(ui_HeatScreen);
++    lv_obj_set_size(filet, 448, 1);
++    lv_obj_set_pos(filet, 16, 66);
++    lv_obj_set_style_bg_color(filet, teinte(0x2A2E34), 0);
++    lv_obj_set_style_border_width(filet, 0, 0);
++    lv_obj_set_style_radius(filet, 0, 0);
++
++    // ---- puissance thermique : la totalité de la puissance électrique
++    ui_lbHeatW = lv_label_create(ui_HeatScreen);
++    lv_label_set_text(ui_lbHeatW, "--");
++    lv_obj_set_style_text_color(ui_lbHeatW, teinte(0xF2F3F5), 0);
++    lv_obj_set_style_text_font(ui_lbHeatW, &ui_font_OpenSansBold45, 0);
++    lv_obj_set_pos(ui_lbHeatW, 14, 78);
++
++    lv_obj_t *unite = lv_label_create(ui_HeatScreen);
++    lv_label_set_text(unite, "W de chaleur");
++    lv_obj_set_style_text_color(unite, teinte(0xF7931A), 0);
++    lv_obj_set_style_text_font(unite, &ui_font_OpenSansBold24, 0);
++    lv_obj_set_pos(unite, 118, 100);
++
++    ui_lbHeatJour = lv_label_create(ui_HeatScreen);
++    lv_label_set_text(ui_lbHeatJour, "-- kWh par jour");
++    lv_obj_set_style_text_color(ui_lbHeatJour, teinte(0xF2F3F5), 0);
++    lv_obj_set_style_text_font(ui_lbHeatJour, &ui_font_OpenSansBold24, 0);
++    lv_obj_set_pos(ui_lbHeatJour, 16, 152);
++
++    ui_lbHeatAn = lv_label_create(ui_HeatScreen);
++    lv_label_set_text(ui_lbHeatAn, "-- kWh par an");
++    lv_obj_set_style_text_color(ui_lbHeatAn, teinte(0x96A0AC), 0);
++    lv_obj_set_style_text_font(ui_lbHeatAn, &ui_font_OpenSansBold14, 0);
++    lv_obj_set_pos(ui_lbHeatAn, 16, 186);
++
++    // ---- jauge de température : un arc dont la couleur suit la chaleur
++    ui_arcTemp = lv_arc_create(ui_HeatScreen);
++    lv_obj_set_size(ui_arcTemp, 140, 140);
++    lv_obj_set_pos(ui_arcTemp, 324, 72);
++    lv_arc_set_rotation(ui_arcTemp, 135);
++    lv_arc_set_bg_angles(ui_arcTemp, 0, 270);
++    lv_arc_set_range(ui_arcTemp, 0, 100);          // 0 a 100 degres
++    lv_arc_set_value(ui_arcTemp, 0);
++    lv_obj_set_style_arc_width(ui_arcTemp, 14, LV_PART_MAIN);
++    lv_obj_set_style_arc_width(ui_arcTemp, 14, LV_PART_INDICATOR);
++    lv_obj_set_style_arc_color(ui_arcTemp, teinte(0x22262B), LV_PART_MAIN);
++    lv_obj_set_style_arc_color(ui_arcTemp, teinte(0x2ECC71), LV_PART_INDICATOR);
++    lv_obj_set_style_bg_opa(ui_arcTemp, 0, LV_PART_MAIN);
++    lv_obj_set_style_border_width(ui_arcTemp, 0, LV_PART_MAIN);
++    lv_obj_clear_flag(ui_arcTemp, LV_OBJ_FLAG_CLICKABLE);
++
++    ui_lbArcTemp = lv_label_create(ui_HeatScreen);
++    lv_label_set_text(ui_lbArcTemp, "-- C");
++    lv_obj_set_style_text_color(ui_lbArcTemp, teinte(0xF2F3F5), 0);
++    lv_obj_set_style_text_font(ui_lbArcTemp, &ui_font_OpenSansBold24, 0);
++    lv_obj_set_pos(ui_lbArcTemp, 366, 134);
++
++    lv_obj_t *etiqTemp = lv_label_create(ui_HeatScreen);
++    lv_label_set_text(etiqTemp, "temperature");
++    lv_obj_set_style_text_color(etiqTemp, teinte(0x6E7681), 0);
++    lv_obj_set_style_text_font(etiqTemp, &ui_font_OpenSansBold13, 0);
++    lv_obj_set_pos(etiqTemp, 362, 164);
++
++    // ---- avancement vers un bloc : la seule mesure qui compte en solo
++    lv_obj_t *titreEsperance = lv_label_create(ui_HeatScreen);
++    lv_label_set_text(titreEsperance, "AVANCEMENT DE LA POOL VERS UN BLOC");
++    lv_obj_set_style_text_color(titreEsperance, teinte(0xAAB2BC), 0);
++    lv_obj_set_style_text_font(titreEsperance, &ui_font_OpenSansBold13, 0);
++    lv_obj_set_pos(titreEsperance, 16, 214);
++
++    ui_barEsperance = lv_bar_create(ui_HeatScreen);
++    lv_obj_set_size(ui_barEsperance, 448, 12);
++    lv_obj_set_pos(ui_barEsperance, 16, 234);
++    lv_bar_set_range(ui_barEsperance, 0, 1000);    // millièmes de pour cent
++    lv_bar_set_value(ui_barEsperance, 0, LV_ANIM_OFF);
++    lv_obj_set_style_bg_color(ui_barEsperance, teinte(0x22262B), LV_PART_MAIN);
++    lv_obj_set_style_bg_color(ui_barEsperance, teinte(0xF7931A), LV_PART_INDICATOR);
++    lv_obj_set_style_radius(ui_barEsperance, 0, LV_PART_MAIN);
++    lv_obj_set_style_radius(ui_barEsperance, 0, LV_PART_INDICATOR);
++
++    ui_lbEsperance = lv_label_create(ui_HeatScreen);
++    lv_label_set_text(ui_lbEsperance, "--");
++    lv_obj_set_style_text_color(ui_lbEsperance, teinte(0x96A0AC), 0);
++    lv_obj_set_style_text_font(ui_lbEsperance, &ui_font_OpenSansBold14, 0);
++    lv_obj_set_pos(ui_lbEsperance, 16, 254);
++
++    lv_obj_t *note = lv_label_create(ui_HeatScreen);
++    lv_label_set_text(note, "en solo, seul le bloc compte : la barre avance vers l'esperance");
++    lv_obj_set_style_text_color(note, teinte(0x6E7681), 0);
++    lv_obj_set_style_text_font(note, &ui_font_OpenSansBold13, 0);
++    lv_obj_set_pos(note, 16, 288);
++
++    ui_timerHeat = lv_timer_create([](lv_timer_t *t) {
++        UI *ui = (UI *) t->user_data;
++        if (!ui) {
++            return;
++        }
++        char tampon[80];
++
++        // puissance électrique = puissance thermique : un mineur convertit tout en chaleur
++        double watts = POWER_MANAGEMENT_MODULE.getPower();
++        if (watts < 0) {
++            watts = 0;
++        }
++        snprintf(tampon, sizeof(tampon), "%.0f", watts);
++        lv_label_set_text(ui->ui_lbHeatW, tampon);
++
++        double kwhJour = watts * 24.0 / 1000.0;
++        snprintf(tampon, sizeof(tampon), "%.2f kWh par jour", kwhJour);
++        lv_label_set_text(ui->ui_lbHeatJour, tampon);
++        snprintf(tampon, sizeof(tampon), "soit %.0f kWh par an de chauffage", kwhJour * 365.0);
++        lv_label_set_text(ui->ui_lbHeatAn, tampon);
++
++        // jauge : la couleur prévient avant le chiffre
++        double temp = POWER_MANAGEMENT_MODULE.getChipTempMax();
++        lv_arc_set_value(ui->ui_arcTemp, (int16_t) (temp < 0 ? 0 : (temp > 100 ? 100 : temp)));
++        lv_color_t couleurArc = temp >= 62 ? teinte(0xE74C3C)
++                                          : (temp >= 52 ? teinte(0xF7931A) : teinte(0x2ECC71));
++        lv_obj_set_style_arc_color(ui->ui_arcTemp, couleurArc, LV_PART_INDICATOR);
++        snprintf(tampon, sizeof(tampon), "%.0f C", temp);
++        lv_label_set_text(ui->ui_lbArcTemp, tampon);
++
++        // avancement vers un bloc : runtime de la pool rapporté au temps attendu
++        double diff = STRATUM_MANAGER ? STRATUM_MANAGER->getNetworkDifficulty() : 0;
++        double ptr = POOL_STATS.poolThs();
++        int64_t runtime = POOL_STATS.poolRuntimeS();
++        if (diff > 0 && ptr > 0 && runtime > 0) {
++            double secondes = (diff * 4294967296.0) / (ptr * 1e12);
++            double pourcent = 100.0 * (double) runtime / secondes;
++            int milli = (int) (pourcent * 10.0);   // 0,25 % donne 2,5 -> 2 sur une barre de 1000
++            lv_bar_set_value(ui->ui_barEsperance, milli > 1000 ? 1000 : milli, LV_ANIM_OFF);
++            snprintf(tampon, sizeof(tampon), "%.2f %% de l'esperance · 1 bloc tous les %.1f ans",
++                     pourcent, secondes / 86400.0 / 365.0);
++            lv_label_set_text(ui->ui_lbEsperance, tampon);
++        } else {
++            lv_label_set_text(ui->ui_lbEsperance, "--");
++        }
++    }, 2000, this);
++}
++
+ void UI::settingsScreenInit(void)
+ {
+     ui_SettingsScreen = lv_obj_create(NULL);
+@@ -431,8 +1123,8 @@ void UI::settingsScreenInit(void)
+     ui_lbIPSet = lv_label_create(ui_SettingsScreen);
+     lv_obj_set_width(ui_lbIPSet, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbIPSet, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbIPSet, -16);
+-    lv_obj_set_y(ui_lbIPSet, -77);
++    lv_obj_set_x(ui_lbIPSet, scale_x(-16));
++    lv_obj_set_y(ui_lbIPSet, scale_y(-77));
+     lv_obj_set_align(ui_lbIPSet, LV_ALIGN_CENTER);
+     lv_label_set_text(ui_lbIPSet, "--");
+     lv_obj_set_style_text_color(ui_lbIPSet, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -443,8 +1135,8 @@ void UI::settingsScreenInit(void)
+     ui_lbBestDifficultySet = lv_label_create(ui_SettingsScreen);
+     lv_obj_set_width(ui_lbBestDifficultySet, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbBestDifficultySet, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbBestDifficultySet, 34);
+-    lv_obj_set_y(ui_lbBestDifficultySet, 21);
++    lv_obj_set_x(ui_lbBestDifficultySet, scale_x(34));
++    lv_obj_set_y(ui_lbBestDifficultySet, scale_y(21));
+     lv_obj_set_align(ui_lbBestDifficultySet, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lbBestDifficultySet, "--");
+     lv_obj_set_style_text_color(ui_lbBestDifficultySet, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -455,8 +1147,8 @@ void UI::settingsScreenInit(void)
+     ui_lbPoolNr = lv_label_create(ui_SettingsScreen);
+     lv_obj_set_width(ui_lbPoolNr, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbPoolNr, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbPoolNr, 210);
+-    lv_obj_set_y(ui_lbPoolNr, -46);
++    lv_obj_set_x(ui_lbPoolNr, scale_x(210));
++    lv_obj_set_y(ui_lbPoolNr, scale_y(-46));
+     lv_obj_set_align(ui_lbPoolNr, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lbPoolNr, "");
+     lv_obj_set_style_text_color(ui_lbPoolNr, lv_color_hex(0xffffff), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -467,8 +1159,8 @@ void UI::settingsScreenInit(void)
+     ui_lbVcoreSet = lv_label_create(ui_SettingsScreen);
+     lv_obj_set_width(ui_lbVcoreSet, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbVcoreSet, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbVcoreSet, 43);
+-    lv_obj_set_y(ui_lbVcoreSet, -45);
++    lv_obj_set_x(ui_lbVcoreSet, scale_x(43));
++    lv_obj_set_y(ui_lbVcoreSet, scale_y(-45));
+     lv_obj_set_align(ui_lbVcoreSet, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lbVcoreSet, "--");
+     lv_obj_set_style_text_color(ui_lbVcoreSet, lv_color_hex(0xDEDADE), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -479,8 +1171,8 @@ void UI::settingsScreenInit(void)
+     ui_lbFreqSet = lv_label_create(ui_SettingsScreen);
+     lv_obj_set_width(ui_lbFreqSet, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbFreqSet, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbFreqSet, 43);
+-    lv_obj_set_y(ui_lbFreqSet, -25);
++    lv_obj_set_x(ui_lbFreqSet, scale_x(43));
++    lv_obj_set_y(ui_lbFreqSet, scale_y(-25));
+     lv_obj_set_align(ui_lbFreqSet, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lbFreqSet, "--");
+     lv_obj_set_style_text_color(ui_lbFreqSet, lv_color_hex(0xDEDADE), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -491,8 +1183,8 @@ void UI::settingsScreenInit(void)
+     ui_lbFanSet = lv_label_create(ui_SettingsScreen);
+     lv_obj_set_width(ui_lbFanSet, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbFanSet, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbFanSet, 43);
+-    lv_obj_set_y(ui_lbFanSet, -5);
++    lv_obj_set_x(ui_lbFanSet, scale_x(43));
++    lv_obj_set_y(ui_lbFanSet, scale_y(-5));
+     lv_obj_set_align(ui_lbFanSet, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lbFanSet, "AUTO");
+     lv_obj_set_style_text_color(ui_lbFanSet, lv_color_hex(0xDEDADE), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -503,8 +1195,8 @@ void UI::settingsScreenInit(void)
+     ui_lbPoolSet = lv_label_create(ui_SettingsScreen);
+     lv_obj_set_width(ui_lbPoolSet, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbPoolSet, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbPoolSet, 169);
+-    lv_obj_set_y(ui_lbPoolSet, -9);
++    lv_obj_set_x(ui_lbPoolSet, scale_x(169));
++    lv_obj_set_y(ui_lbPoolSet, scale_y(-9));
+     lv_obj_set_align(ui_lbPoolSet, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lbPoolSet, "--");
+     lv_obj_set_style_text_color(ui_lbPoolSet, lv_color_hex(0xDEDADE), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -515,8 +1207,8 @@ void UI::settingsScreenInit(void)
+     ui_lbHashrateSet = lv_label_create(ui_SettingsScreen);
+     lv_obj_set_width(ui_lbHashrateSet, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbHashrateSet, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbHashrateSet, -208);
+-    lv_obj_set_y(ui_lbHashrateSet, 59);
++    lv_obj_set_x(ui_lbHashrateSet, scale_x(-208));
++    lv_obj_set_y(ui_lbHashrateSet, scale_y(59));
+     lv_obj_set_align(ui_lbHashrateSet, LV_ALIGN_RIGHT_MID);
+     lv_label_set_text(ui_lbHashrateSet, "--");
+     lv_obj_set_style_text_color(ui_lbHashrateSet, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -527,8 +1219,8 @@ void UI::settingsScreenInit(void)
+     ui_lbShares = lv_label_create(ui_SettingsScreen);
+     lv_obj_set_width(ui_lbShares, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbShares, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbShares, -23);
+-    lv_obj_set_y(ui_lbShares, 58);
++    lv_obj_set_x(ui_lbShares, scale_x(-23));
++    lv_obj_set_y(ui_lbShares, scale_y(58));
+     lv_obj_set_align(ui_lbShares, LV_ALIGN_RIGHT_MID);
+     lv_label_set_text(ui_lbShares, "0/0");
+     lv_obj_set_style_text_color(ui_lbShares, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -539,8 +1231,8 @@ void UI::settingsScreenInit(void)
+     ui_lbPortSet = lv_label_create(ui_SettingsScreen);
+     lv_obj_set_width(ui_lbPortSet, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lbPortSet, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lbPortSet, 211);
+-    lv_obj_set_y(ui_lbPortSet, 13);
++    lv_obj_set_x(ui_lbPortSet, scale_x(211));
++    lv_obj_set_y(ui_lbPortSet, scale_y(13));
+     lv_obj_set_align(ui_lbPortSet, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lbPortSet, "--");
+     lv_obj_set_style_text_color(ui_lbPortSet, lv_color_hex(0xDEDADE), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -588,8 +1280,8 @@ void UI::bTCScreenInit(void)
+     ui_lblBTCPrice = lv_label_create(ui_BTCScreen);
+     lv_obj_set_width(ui_lblBTCPrice, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lblBTCPrice, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lblBTCPrice, 30);
+-    lv_obj_set_y(ui_lblBTCPrice, 47);
++    lv_obj_set_x(ui_lblBTCPrice, scale_x(30));
++    lv_obj_set_y(ui_lblBTCPrice, scale_y(47));
+     lv_obj_set_align(ui_lblBTCPrice, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lblBTCPrice, "0$");
+     lv_obj_set_style_text_color(ui_lblBTCPrice, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -599,8 +1291,8 @@ void UI::bTCScreenInit(void)
+     /*ui_lblPriceInc = lv_label_create(ui_BTCScreen);
+     lv_obj_set_width(ui_lblPriceInc, LV_SIZE_CONTENT);   /// 1
+     lv_obj_set_height(ui_lblPriceInc, LV_SIZE_CONTENT);    /// 1
+-    lv_obj_set_x(ui_lblPriceInc, 193);
+-    lv_obj_set_y(ui_lblPriceInc, 49);
++    lv_obj_set_x(ui_lblPriceInc, scale_x(193));
++    lv_obj_set_y(ui_lblPriceInc, scale_y(49));
+     lv_obj_set_align(ui_lblPriceInc, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lblPriceInc, "--");
+     lv_obj_set_style_text_color(ui_lblPriceInc, lv_color_hex(0x07FF2A), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -610,8 +1302,8 @@ void UI::bTCScreenInit(void)
+     ui_lblHashPrice = lv_label_create(ui_BTCScreen);
+     lv_obj_set_width(ui_lblHashPrice, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lblHashPrice, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lblHashPrice, 223);
+-    lv_obj_set_y(ui_lblHashPrice, -63);
++    lv_obj_set_x(ui_lblHashPrice, scale_x(223));
++    lv_obj_set_y(ui_lblHashPrice, scale_y(-63));
+     lv_obj_set_align(ui_lblHashPrice, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lblHashPrice, "500,0");
+     lv_obj_set_style_text_color(ui_lblHashPrice, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -622,8 +1314,8 @@ void UI::bTCScreenInit(void)
+     ui_lblTempPrice = lv_label_create(ui_BTCScreen);
+     lv_obj_set_width(ui_lblTempPrice, LV_SIZE_CONTENT);  /// 1
+     lv_obj_set_height(ui_lblTempPrice, LV_SIZE_CONTENT); /// 1
+-    lv_obj_set_x(ui_lblTempPrice, 261);
+-    lv_obj_set_y(ui_lblTempPrice, -18);
++    lv_obj_set_x(ui_lblTempPrice, scale_x(261));
++    lv_obj_set_y(ui_lblTempPrice, scale_y(-18));
+     lv_obj_set_align(ui_lblTempPrice, LV_ALIGN_LEFT_MID);
+     lv_label_set_text(ui_lblTempPrice, "24");
+     lv_obj_set_style_text_color(ui_lblTempPrice, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -649,8 +1341,8 @@ void UI::globalStatsScreenInit(void)
+     ui_lblHalvingPercent = lv_label_create(ui_GlobalStats);
+     lv_obj_set_width(ui_lblHalvingPercent, LV_SIZE_CONTENT);   /// 1
+     lv_obj_set_height(ui_lblHalvingPercent, LV_SIZE_CONTENT);    /// 1
+-    lv_obj_set_x(ui_lblHalvingPercent, -64);
+-    lv_obj_set_y(ui_lblHalvingPercent, 36);
++    lv_obj_set_x(ui_lblHalvingPercent, scale_x(-64));
++    lv_obj_set_y(ui_lblHalvingPercent, scale_y(36));
+     lv_obj_set_align(ui_lblHalvingPercent, LV_ALIGN_CENTER);
+     lv_label_set_text(ui_lblHalvingPercent, "95%");
+     lv_obj_set_style_text_color(ui_lblHalvingPercent, lv_color_hex(0xC6C6C5), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -661,8 +1353,8 @@ void UI::globalStatsScreenInit(void)
+     ui_lblBlock = lv_label_create(ui_GlobalStats);
+     lv_obj_set_width(ui_lblBlock, LV_SIZE_CONTENT);   /// 1
+     lv_obj_set_height(ui_lblBlock, LV_SIZE_CONTENT);    /// 1
+-    lv_obj_set_x(ui_lblBlock, -37);
+-    lv_obj_set_y(ui_lblBlock, 67);
++    lv_obj_set_x(ui_lblBlock, scale_x(-37));
++    lv_obj_set_y(ui_lblBlock, scale_y(67));
+     lv_obj_set_align(ui_lblBlock, LV_ALIGN_RIGHT_MID);
+     lv_label_set_text(ui_lblBlock, "881.557");
+     lv_obj_set_style_text_color(ui_lblBlock, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -673,8 +1365,8 @@ void UI::globalStatsScreenInit(void)
+     ui_lblBlocksToHalving = lv_label_create(ui_GlobalStats);
+     lv_obj_set_width(ui_lblBlocksToHalving, LV_SIZE_CONTENT);   /// 1
+     lv_obj_set_height(ui_lblBlocksToHalving, LV_SIZE_CONTENT);    /// 1
+-    lv_obj_set_x(ui_lblBlocksToHalving, -97);
+-    lv_obj_set_y(ui_lblBlocksToHalving, 68);
++    lv_obj_set_x(ui_lblBlocksToHalving, scale_x(-97));
++    lv_obj_set_y(ui_lblBlocksToHalving, scale_y(68));
+     lv_obj_set_align(ui_lblBlocksToHalving, LV_ALIGN_CENTER);
+     lv_label_set_text(ui_lblBlocksToHalving, "210.000");
+     lv_obj_set_style_text_color(ui_lblBlocksToHalving, lv_color_hex(0xC6C6C5), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -685,8 +1377,8 @@ void UI::globalStatsScreenInit(void)
+     ui_lblDifficulty = lv_label_create(ui_GlobalStats);
+     lv_obj_set_width(ui_lblDifficulty, LV_SIZE_CONTENT);   /// 1
+     lv_obj_set_height(ui_lblDifficulty, LV_SIZE_CONTENT);    /// 1
+-    lv_obj_set_x(ui_lblDifficulty, -40);
+-    lv_obj_set_y(ui_lblDifficulty, -11);
++    lv_obj_set_x(ui_lblDifficulty, scale_x(-40));
++    lv_obj_set_y(ui_lblDifficulty, scale_y(-11));
+     lv_obj_set_align(ui_lblDifficulty, LV_ALIGN_RIGHT_MID);
+     lv_label_set_text(ui_lblDifficulty, "81T");
+     lv_obj_set_style_text_color(ui_lblDifficulty, lv_color_hex(0xC6C6C5), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -697,8 +1389,8 @@ void UI::globalStatsScreenInit(void)
+     ui_lblGlobalHash = lv_label_create(ui_GlobalStats);
+     lv_obj_set_width(ui_lblGlobalHash, LV_SIZE_CONTENT);   /// 1
+     lv_obj_set_height(ui_lblGlobalHash, LV_SIZE_CONTENT);    /// 1
+-    lv_obj_set_x(ui_lblGlobalHash, -39);
+-    lv_obj_set_y(ui_lblGlobalHash, 30);
++    lv_obj_set_x(ui_lblGlobalHash, scale_x(-39));
++    lv_obj_set_y(ui_lblGlobalHash, scale_y(30));
+     lv_obj_set_align(ui_lblGlobalHash, LV_ALIGN_RIGHT_MID);
+     lv_label_set_text(ui_lblGlobalHash, "751,45");
+     lv_obj_set_style_text_color(ui_lblGlobalHash, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -709,8 +1401,8 @@ void UI::globalStatsScreenInit(void)
+     ui_lbllowFee = lv_label_create(ui_GlobalStats);
+     lv_obj_set_width(ui_lbllowFee, LV_SIZE_CONTENT);   /// 1
+     lv_obj_set_height(ui_lbllowFee, LV_SIZE_CONTENT);    /// 1
+-    lv_obj_set_x(ui_lbllowFee, 47);
+-    lv_obj_set_y(ui_lbllowFee, -64);
++    lv_obj_set_x(ui_lbllowFee, scale_x(47));
++    lv_obj_set_y(ui_lbllowFee, scale_y(-64));
+     lv_obj_set_align(ui_lbllowFee, LV_ALIGN_CENTER);
+     lv_label_set_text(ui_lbllowFee, "2");
+     lv_obj_set_style_text_color(ui_lbllowFee, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -721,8 +1413,8 @@ void UI::globalStatsScreenInit(void)
+     ui_lblmedFee = lv_label_create(ui_GlobalStats);
+     lv_obj_set_width(ui_lblmedFee, LV_SIZE_CONTENT);   /// 1
+     lv_obj_set_height(ui_lblmedFee, LV_SIZE_CONTENT);    /// 1
+-    lv_obj_set_x(ui_lblmedFee, 89);
+-    lv_obj_set_y(ui_lblmedFee, -64);
++    lv_obj_set_x(ui_lblmedFee, scale_x(89));
++    lv_obj_set_y(ui_lblmedFee, scale_y(-64));
+     lv_obj_set_align(ui_lblmedFee, LV_ALIGN_CENTER);
+     lv_label_set_text(ui_lblmedFee, "200");
+     lv_obj_set_style_text_color(ui_lblmedFee, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -733,8 +1425,8 @@ void UI::globalStatsScreenInit(void)
+     ui_lblhighFee = lv_label_create(ui_GlobalStats);
+     lv_obj_set_width(ui_lblhighFee, LV_SIZE_CONTENT);   /// 1
+     lv_obj_set_height(ui_lblhighFee, LV_SIZE_CONTENT);    /// 1
+-    lv_obj_set_x(ui_lblhighFee, 138);
+-    lv_obj_set_y(ui_lblhighFee, -64);
++    lv_obj_set_x(ui_lblhighFee, scale_x(138));
++    lv_obj_set_y(ui_lblhighFee, scale_y(-64));
+     lv_obj_set_align(ui_lblhighFee, LV_ALIGN_CENTER);
+     lv_label_set_text(ui_lblhighFee, "1000");
+     lv_obj_set_style_text_color(ui_lblhighFee, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -787,10 +1479,9 @@ void UI::createQRScreen(uint8_t *buf, int size) {
+         lv_obj_set_style_text_font(label, &ui_font_OpenSansBold14, LV_PART_MAIN | LV_STATE_DEFAULT);
+         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
+ 
+-        const int screen_w = 320;
+-        const int label_area_w = screen_w / 2;
++        const int label_area_w = scale_x(320) / 2;
+ 
+-        lv_obj_set_width(label, label_area_w - 20); // small margin inside left half
++        lv_obj_set_width(label, label_area_w - scale_x(20)); // small margin inside left half
+         lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+ 
+@@ -851,7 +1542,7 @@ void UI::showErrorOverlay(const char *error_message, uint32_t error_code)
+ 
+     // Create a container for the overlay
+     ui_errOverlayContainer = lv_obj_create(current_screen);
+-    lv_obj_set_size(ui_errOverlayContainer, 278, 80); // Set the size of the overlay box
++    lv_obj_set_size(ui_errOverlayContainer, scale_x(278), scale_y(80)); // Set the size of the overlay box
+     lv_obj_align(ui_errOverlayContainer, LV_ALIGN_CENTER, 0, -20); // Center the overlay on the screen
+ 
+     // Disable scrollbars for the container
+@@ -866,8 +1557,8 @@ void UI::showErrorOverlay(const char *error_message, uint32_t error_code)
+     lv_obj_t *error_label = lv_label_create(ui_errOverlayContainer);
+     lv_obj_set_width(error_label, LV_SIZE_CONTENT);  // Adjust width based on content
+     lv_obj_set_height(error_label, LV_SIZE_CONTENT); // Adjust height based on content
+-    lv_obj_set_x(error_label, 0); // Center horizontally
+-    lv_obj_set_y(error_label, 0); // Align slightly below the top
++    lv_obj_set_x(error_label, scale_x(0)); // Center horizontally
++    lv_obj_set_y(error_label, scale_y(0)); // Align slightly below the top
+     lv_obj_set_align(error_label, LV_ALIGN_TOP_MID); // Align top-middle
+     lv_label_set_text(error_label, error_message); // Set the error message text
+     lv_obj_set_style_text_color(error_label, lv_color_hex(0xe60000), LV_PART_MAIN | LV_STATE_DEFAULT);
+@@ -880,8 +1571,8 @@ void UI::showErrorOverlay(const char *error_message, uint32_t error_code)
+     lv_obj_t *code_label = lv_label_create(ui_errOverlayContainer);
+     lv_obj_set_width(code_label, LV_SIZE_CONTENT);  // Adjust width based on content
+     lv_obj_set_height(code_label, LV_SIZE_CONTENT); // Adjust height based on content
+-    lv_obj_set_x(code_label, 0); // Center horizontally
+-    lv_obj_set_y(code_label, 0); // Align slightly above the bottom
++    lv_obj_set_x(code_label, scale_x(0)); // Center horizontally
++    lv_obj_set_y(code_label, scale_y(0)); // Align slightly above the bottom
+     lv_obj_set_align(code_label, LV_ALIGN_BOTTOM_MID); // Align bottom-middle
+ 
+     // Format the error code message
+@@ -950,6 +1641,8 @@ void UI::init(Board* board, DisplayDriver *display)
+     splash2ScreenInit();
+     portalScreenInit();
+     miningScreenInit();
++    poolScreenInit();
++    heatScreenInit();
+     settingsScreenInit();
+     bTCScreenInit();
+     globalStatsScreenInit();
+diff --git a/main/displays/ui.h b/main/displays/ui.h
+index d4802cf9..0243dddd 100644
+--- a/main/displays/ui.h
++++ b/main/displays/ui.h
+@@ -33,10 +33,51 @@ protected:
+     lv_obj_t *ui_Splash2 = nullptr;
+     lv_obj_t *ui_PortalScreen = nullptr;
+     lv_obj_t *ui_MiningScreen = nullptr;
++    // écran « pool » : les statistiques de l'adresse sur Les Chauffagistes, alterné avec le minage
++    lv_obj_t *ui_PoolScreen = nullptr;
++    lv_obj_t *ui_lbPoolTotal = nullptr;
++    lv_obj_t *ui_spanPool = nullptr;       // nombre + unité dans un même bloc : alignement garanti
++    lv_span_t *ui_spanValeur = nullptr;
++    lv_span_t *ui_spanUnite = nullptr;
++    lv_obj_t *ui_lbPoolUnit = nullptr;
++    lv_obj_t *ui_lbPoolWorkers = nullptr;
++    lv_obj_t *ui_lbPoolRecord = nullptr;
++    lv_obj_t *ui_lbPoolTrend = nullptr;
++    lv_obj_t *ui_lbPoolLocal = nullptr;
++    lv_obj_t *ui_lbPoolAge = nullptr;
++    lv_timer_t *ui_timerPool = nullptr;
++    // graphiques de la tuile : profil des cinq fenêtres et évolution dans le temps
++    lv_obj_t *ui_chartProfil = nullptr;
++    lv_obj_t *ui_chartHisto = nullptr;
++    lv_chart_series_t *ui_serieProfil = nullptr;
++    lv_chart_series_t *ui_serieHisto = nullptr;
++    lv_obj_t *ui_lbProfil[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
++    lv_obj_t *ui_barFraicheur = nullptr;
++    lv_obj_t *ui_lbSats = nullptr;         // sats/jour estimés, calculés depuis la difficulté réseau
++    lv_obj_t *ui_lbLuck = nullptr;         // luck de la pool et blocs trouvés
++    lv_obj_t *ui_lbAlerte = nullptr;       // voyant : température ou worker perdu
++
++    // écran Chauffage : toute l'électricité d'un mineur finit en chaleur
++    lv_obj_t *ui_HeatScreen = nullptr;
++    lv_obj_t *ui_lbHeatW = nullptr;
++    lv_obj_t *ui_lbHeatJour = nullptr;
++    lv_obj_t *ui_lbHeatAn = nullptr;
++    lv_obj_t *ui_arcTemp = nullptr;
++    lv_obj_t *ui_lbArcTemp = nullptr;
++    lv_obj_t *ui_barEsperance = nullptr;
++    lv_obj_t *ui_lbEsperance = nullptr;
++    lv_timer_t *ui_timerHeat = nullptr;
++    int ui_dernierWorkers = -1;
++    lv_obj_t *ui_rectFlash = nullptr;      // éclair vert quand un share est accepté
++    double ui_dernierTotal = -1;           // pour animer le compteur au lieu de le faire sauter
++    double ui_dernieresParts = -1;
+     lv_obj_t *ui_SettingsScreen = nullptr;
+     lv_obj_t *ui_lbSSID = nullptr;
+     lv_obj_t *ui_imgSplash1 = nullptr;
+     lv_obj_t *ui_Image1 = nullptr;
++    lv_obj_t *ui_imgEmbleme = nullptr;   // logo de l'atelier, sur l'écran splash2
++    lv_obj_t *ui_imgPoolLogo = nullptr;  // logo de la pool, sur l'écran de minage
++    lv_anim_t *ui_animVentilo = nullptr; // rotation des pales, pour la caler sur le RPM réel
+     lv_obj_t *ui_lbConnect = nullptr;
+     lv_obj_t *ui_Image2 = nullptr;
+     lv_obj_t *ui_lbVinput = nullptr;
+@@ -118,6 +159,9 @@ public:
+     void init(Board* board, DisplayDriver* display);
+ 
+     void miningScreenInit(void);
++    void poolScreenInit(void);
++    void heatScreenInit(void);             // chaleur produite, température, avancement du bloc
++    void ajusterVitesseVentilateur(int rpm);   // cale la rotation des pales sur le régime réel
+     void settingsScreenInit(void);
+     void splash1ScreenInit(void);
+     void splash2ScreenInit(void);
+diff --git a/partitions.csv b/partitions.csv
+index b4ba21aa..231f9dd8 100644
+--- a/partitions.csv
++++ b/partitions.csv
+@@ -1,10 +1,18 @@
+ # Name,      Type, SubType,   Offset,    Size, Flags
+ # Note: if you have increased the bootloader size, make sure to update the offsets to avoid overlap
++# Table pour les 32 Mo de flash réellement présents sur le module. Le firmware d'origine n'en
++# déclarait que 16 Mo, d'où une marge de 2 % seulement sur la partition app (4,45 Mo pour 4,56).
++#
++# App partitions portées à 6 Mo : ~1,5 Mo de marge, soit de quoi loger une vraie animation
++# (une image 184x90 en TRUE_COLOR_ALPHA pèse 49 680 octets, donc ~30 images).
++# www passe à 3 Mo alors que l'interface pèse 1,37 Mo une fois les .gz seuls conservés.
++#
++# Alloué : 0x1520000 = 22,1 Mo sur 32 Mo. Le reste demeure libre pour un usage futur.
+ nvs,         data, nvs,       0x9000,    0x6000
+ phy_init,    data, phy,       0xf000,    0x1000
+-factory,     app,  factory,   0x10000,   4M
+-www,         data, spiffs,    0x410000,  3M
+-ota_0,       app,  ota_0,     0x710000,  4M
+-ota_1,       app,  ota_1,     0xb10000,  4M
+-otadata,     data, ota,       0xf10000,  8k
++factory,     app,  factory,   0x10000,   0x600000
++www,         data, spiffs,    0x610000,  0x300000
++ota_0,       app,  ota_0,     0x910000,  0x600000
++ota_1,       app,  ota_1,     0xf10000,  0x600000
++otadata,     data, ota,       0x1510000, 8k
+ coredump,    data, coredump,          ,  64K
+diff --git a/sdkconfig.defaults b/sdkconfig.defaults
+index 8093bf6c..a51f4e98 100644
+--- a/sdkconfig.defaults
++++ b/sdkconfig.defaults
+@@ -1,10 +1,14 @@
++# Target chip. Pinned so a build that forgets `idf.py set-target esp32s3`
++# still builds for the ESP32-S3 (not the esp32 default) — this fork is S3-only.
++CONFIG_IDF_TARGET="esp32s3"
++
+ CONFIG_PARTITION_TABLE_CUSTOM=y
+ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+ CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"
+ CONFIG_PARTITION_TABLE_OFFSET=0x8000
+ CONFIG_PARTITION_TABLE_MD5=y
+-CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+-CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
++CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
++CONFIG_ESPTOOLPY_FLASHSIZE="32MB"
+ CONFIG_HTTPD_WS_SUPPORT=y
+ CONFIG_SPIFFS_OBJ_NAME_LEN=64
+ CONFIG_HTTPD_MAX_URI_LEN=2048

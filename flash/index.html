@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flasher le NerdQAxe++ — Big Screen by Les Chauffagistes</title>
+<style>
+  :root {
+    --fond: #0a0b0d;
+    --carte: #12141a;
+    --bord: #23262d;
+    --texte: #f2f3f5;
+    --gris: #96a0ac;
+    --orange: #f7931a;
+    --vert: #2ecc71;
+    --rouge: #e74c3c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 40px 20px;
+    background: var(--fond); color: var(--texte);
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex; justify-content: center;
+  }
+  main { width: 100%; max-width: 660px; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.3px; }
+  .sous { color: var(--gris); font-size: 13px; margin-bottom: 28px; }
+  .carte {
+    background: var(--carte); border: 1px solid var(--bord);
+    border-radius: 10px; padding: 20px; margin-bottom: 14px;
+  }
+  .etape { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 18px; }
+  .etape:last-child { margin-bottom: 0; }
+  .num {
+    flex: none; width: 24px; height: 24px; border-radius: 50%;
+    background: var(--bord); color: var(--gris);
+    font-size: 12px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .num.actif { background: var(--orange); color: #000; }
+  .num.fait { background: var(--vert); color: #000; }
+  .corps { flex: 1; min-width: 0; }
+  .titre-etape { font-weight: 600; margin-bottom: 3px; }
+  .aide { color: var(--gris); font-size: 13px; }
+  button {
+    font: inherit; font-weight: 600; cursor: pointer;
+    padding: 10px 18px; border-radius: 7px; border: 1px solid var(--bord);
+    background: #1a1d24; color: var(--texte);
+    transition: background .15s, border-color .15s, opacity .15s;
+  }
+  button:hover:not(:disabled) { background: #232730; border-color: #333844; }
+  button.principal { background: var(--orange); color: #000; border-color: var(--orange); }
+  button.principal:hover:not(:disabled) { background: #ffa733; }
+  button:disabled { opacity: .35; cursor: not-allowed; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+  #progression {
+    display: none; margin-top: 16px;
+    height: 8px; background: var(--bord); border-radius: 4px; overflow: hidden;
+  }
+  #progression .barre { height: 100%; width: 0; background: var(--orange); transition: width .2s; }
+  #etat { margin-top: 10px; font-size: 13px; color: var(--gris); min-height: 20px; }
+  #etat.ok { color: var(--vert); }
+  #etat.erreur { color: var(--rouge); }
+  #journal {
+    display: none; margin-top: 14px; padding: 12px;
+    background: #08090b; border: 1px solid var(--bord); border-radius: 7px;
+    font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
+    color: var(--gris); max-height: 220px; overflow-y: auto; white-space: pre-wrap;
+  }
+  .avert {
+    border-left: 3px solid var(--orange); padding: 10px 14px;
+    background: rgba(247,147,26,.07); border-radius: 0 6px 6px 0;
+    font-size: 13px; color: var(--gris); margin-top: 14px;
+  }
+  code { background: #1a1d24; padding: 1px 5px; border-radius: 4px; font-size: 12px; color: var(--orange); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Flasher le NerdQAxe++</h1>
+  <div class="sous">Écran 3,5" 480×320 — firmware Big Screen by Les Chauffagistes</div>
+
+  <div class="carte">
+    <div class="etape">
+      <div class="num actif" id="n1">1</div>
+      <div class="corps">
+        <div class="titre-etape">Brancher le mineur en USB-C</div>
+        <div class="aide">Si le port n'apparaît pas : maintenir le bouton <b>BOOT</b> au moment de brancher.</div>
+      </div>
+    </div>
+
+    <div class="etape">
+      <div class="num" id="n2">2</div>
+      <div class="corps">
+        <div class="titre-etape">Connecter</div>
+        <div class="aide">Choisissez le port série de la carte dans la liste.</div>
+        <div class="actions">
+          <button id="btn-connecter">Connecter</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="etape">
+      <div class="num" id="n3">3</div>
+      <div class="corps">
+        <div class="titre-etape">Flasher</div>
+        <div class="aide">
+          Votre Wifi, votre pool et votre adresse de paiement sont <b>conservés</b> :
+          le flash n'écrit pas la zone de configuration.
+        </div>
+        <div class="actions">
+          <button id="btn-flasher" class="principal" disabled>Flasher</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="progression"><div class="barre" id="barre"></div></div>
+    <div id="etat"></div>
+    <div id="journal"></div>
+  </div>
+
+  <div class="avert">
+    <b>Navigateur requis :</b> Chrome, Edge ou Opera sur ordinateur.
+    Firefox et Safari ne gèrent pas encore le port série.
+    Cette page doit être ouverte en <code>https://</code> ou depuis <code>localhost</code>.
+  </div>
+
+  <div class="avert">
+    <b>Ne débranchez pas</b> le câble pendant l'écriture. Comptez une minute environ.
+  </div>
+</main>
+
+<script type="module">
+import { ESPLoader, Transport } from "https://unpkg.com/esptool-js@0.5.6/bundle.js";
+
+// Chaque fichier va à un offset précis. On n'écrit volontairement PAS la zone nvs (0x9000),
+// qui contient le wifi et la configuration de la pool : c'est ce qui évite de tout reconfigurer.
+const PARTITIONS = [
+  { fichier: "depart-0x0-bootloader.bin",        adresse: 0x0,       nom: "chargeur d'amorçage" },
+  { fichier: "depart-0x8000-partitions.bin",     adresse: 0x8000,    nom: "table de partitions" },
+  { fichier: "depart-0x10000-application.bin",   adresse: 0x10000,   nom: "application" },
+  { fichier: "depart-0x610000-interface-web.bin",adresse: 0x610000,  nom: "interface web" },
+  { fichier: "depart-0x1510000-ota.bin",         adresse: 0x1510000, nom: "données OTA" },
+];
+
+const $ = (id) => document.getElementById(id);
+const btnConnecter = $("btn-connecter");
+const btnFlasher = $("btn-flasher");
+const etat = $("etat");
+const journal = $("journal");
+const progression = $("progression");
+const barre = $("barre");
+
+let transport = null;
+let loader = null;
+
+function dire(message, classe = "") {
+  etat.textContent = message;
+  etat.className = classe;
+}
+function logger(ligne) {
+  journal.style.display = "block";
+  journal.textContent += ligne + "\n";
+  journal.scrollTop = journal.scrollHeight;
+}
+function etape(numero, statut) {
+  const el = $("n" + numero);
+  el.className = "num" + (statut ? " " + statut : "");
+}
+
+btnConnecter.addEventListener("click", async () => {
+  if (!("serial" in navigator)) {
+    dire("Ce navigateur ne gère pas le port série. Utilisez Chrome, Edge ou Opera sur ordinateur.", "erreur");
+    return;
+  }
+  try {
+    dire("Sélection du port…");
+    const port = await navigator.serial.requestPort();
+    transport = new Transport(port, true);
+    loader = new ESPLoader({
+      transport,
+      baudrate: 460800,
+      terminal: { clean: () => {}, writeLine: (l) => logger(l), write: (l) => logger(l) },
+    });
+
+    dire("Connexion à la carte…");
+    const puce = await loader.main();
+    logger("Puce détectée : " + puce);
+
+    if (!String(puce).toLowerCase().includes("esp32-s3")) {
+      dire("Ce n'est pas un ESP32-S3 (" + puce + "). Le NerdQAxe++ utilise un ESP32-S3 : flashing annulé.", "erreur");
+      await transport.disconnect();
+      transport = null; loader = null;
+      return;
+    }
+
+    const mac = await loader.chip.getChipDescription
+      ? await loader.chip.getChipDescription(loader)
+      : "";
+    if (mac) logger("MAC : " + mac);
+
+    dire("Carte connectée en mode téléchargement.", "ok");
+    etape(2, "fait");
+    etape(3, "actif");
+    btnConnecter.disabled = true;
+    btnFlasher.disabled = false;
+  } catch (e) {
+    dire("Échec de la connexion : " + e.message, "erreur");
+    logger(String(e));
+  }
+});
+
+btnFlasher.addEventListener("click", async () => {
+  if (!loader) return;
+  btnFlasher.disabled = true;
+  btnConnecter.disabled = true;
+  progression.style.display = "block";
+  barre.style.width = "0%";
+
+  try {
+    // 1. récupérer les fichiers depuis le dépôt
+    dire("Téléchargement du firmware…");
+    const fichiers = [];
+    for (const p of PARTITIONS) {
+      const reponse = await fetch("../firmware/" + p.fichier);
+      if (!reponse.ok) throw new Error("fichier introuvable : " + p.fichier);
+      const donnees = await reponse.arrayBuffer();
+      logger(`  ${p.nom} : ${(donnees.byteLength / 1024).toFixed(0)} Ko à 0x${p.adresse.toString(16)}`);
+      fichiers.push({ data: donnees, address: p.adresse });
+    }
+
+    // 2. écrire
+    dire("Écriture en cours — ne débranchez pas…");
+    await loader.writeFlash({
+      fileArray: fichiers,
+      flashSize: "keep",
+      flashMode: "keep",
+      flashFreq: "keep",
+      eraseAll: false,
+      compress: true,
+      reportProgress: (index, ecrit) => {
+        const total = fichiers.reduce((s, f) => s + f.data.byteLength, 0);
+        const pourcent = Math.min(100, Math.round((ecrit / total) * 100));
+        barre.style.width = pourcent + "%";
+        dire(`Écriture… ${pourcent} %`);
+      },
+    });
+
+    barre.style.width = "100%";
+    dire("Flash terminé. Le mineur redémarre…", "ok");
+    etape(3, "fait");
+    logger("Terminé. Débranchez le câble et laissez la carte démarrer.");
+
+    try {
+      await loader.hardReset();
+    } catch (_) { /* certaines cartes sans ligne DTR ne répondent pas : sans conséquence */ }
+  } catch (e) {
+    dire("Échec du flash : " + e.message, "erreur");
+    logger(String(e));
+    btnFlasher.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

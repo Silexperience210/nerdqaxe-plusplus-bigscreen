@@ -1,0 +1,18 @@
+# Name,      Type, SubType,   Offset,    Size, Flags
+# Note: if you have increased the bootloader size, make sure to update the offsets to avoid overlap
+# Table pour les 32 Mo de flash réellement présents sur le module. Le firmware d'origine n'en
+# déclarait que 16 Mo, d'où une marge de 2 % seulement sur la partition app (4,45 Mo pour 4,56).
+#
+# App partitions portées à 6 Mo : ~1,5 Mo de marge, soit de quoi loger une vraie animation
+# (une image 184x90 en TRUE_COLOR_ALPHA pèse 49 680 octets, donc ~30 images).
+# www passe à 3 Mo alors que l'interface pèse 1,37 Mo une fois les .gz seuls conservés.
+#
+# Alloué : 0x1520000 = 22,1 Mo sur 32 Mo. Le reste demeure libre pour un usage futur.
+nvs,         data, nvs,       0x9000,    0x6000
+phy_init,    data, phy,       0xf000,    0x1000
+factory,     app,  factory,   0x10000,   0x600000
+www,         data, spiffs,    0x610000,  0x300000
+ota_0,       app,  ota_0,     0x910000,  0x600000
+ota_1,       app,  ota_1,     0xf10000,  0x600000
+otadata,     data, ota,       0x1510000, 8k
+coredump,    data, coredump,          ,  64K
