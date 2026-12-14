@@ -1,5 +1,29 @@
 # Journal des modifications
 
+## 1.0.3 — l'adresse IP sort du bandeau où elle était coupée
+
+L'IP était écrite dans le bandeau blanc du haut, qui ne fait que 77 px de large (229 → 306)
+pour une adresse qui en occupe 83. Elle débordait donc à gauche, sous le logo de la pool, qui
+la recouvrait en partie.
+
+Trois emplacements ont été essayés, les deux premiers pour de mauvaises raisons :
+
+| Emplacement | Pourquoi ça ne va pas |
+|---|---|
+| sous le logo (x 114, y 160) | le chronomètre occupe x 85 → 195 à y 152-168 : il mange l'IP |
+| à gauche du chronomètre | l'IP et le chronomètre se collent, on lit « 192.168.1.170d 0h 21m 43s » |
+| sur le bandeau du bas, près de BD | la place est prise par le *best difficulty* |
+| **sous le bandeau d'icônes** | **la seule bande noire libre : x 208-306, y 30-46** |
+
+L'IP est donc centrée à (256,5 ; 37,7), en gris clair `0xDEDADE` puisqu'elle s'écrit désormais
+sur du noir. Logo, chronomètre et best difficulty restent tous lisibles.
+
+| Point | Valeur |
+|---|---|
+| Bande libre | x 208-306, y 30-46 (99 px pour une IP de 83 px) |
+| Position | `scale_x(11)`, `scale_y(-65)` — centre (256,5 ; 37,7) |
+| Vérification | flashé et vu à l'écran |
+
 ## 1.0.2 — l'IP repasse sous le logo, et l'anneau ne plante plus au démarrage
 
 Deux corrections.

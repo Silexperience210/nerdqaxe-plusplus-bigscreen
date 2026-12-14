@@ -411,13 +411,12 @@ void UI::miningScreenInit(void)
     ui_lbIP = lv_label_create(ui_MiningScreen);
     lv_obj_set_width(ui_lbIP, LV_SIZE_CONTENT);  /// 1
     lv_obj_set_height(ui_lbIP, LV_SIZE_CONTENT); /// 1
-    // L'IP passe sous le logo de la pool : le bandeau blanc du haut ne fait que 77 px
-    // de large (229 -> 306) et l'adresse en occupe 83 — elle debordait a gauche, sous les
-    // flammes. Zone noire libre mesuree : y 145 -> 176, x 0 -> 207.
-    // Axe du logo : x = 114 (mesure sur le halo, qui va de 55 a 173) ; centre vertical de la
-    // bande libre : y = 160 (12 px sous le halo, 12 px avant le bandeau BD).
-    lv_obj_set_x(ui_lbIP, scale_x(-84));   // 240 - 84*1.5 = 114
-    lv_obj_set_y(ui_lbIP, 0);              // 160 + 0 = 160
+    // L'IP passe SOUS LE BANDEAU D'ICONES, pas sous le logo : le chronometre occupe
+    // x 85 -> 195 a y 152-168 (RIGHT_MID, x=-190), et une IP posee a y=160 disparaissait
+    // derriere lui. La seule bande noire libre mesuree est x 208-306 / y 30-46 : 99 px
+    // pour une adresse de 83 px. Centre a (257, 38).
+    lv_obj_set_x(ui_lbIP, scale_x(11));    // 240 + 11*1.5 = 256.5
+    lv_obj_set_y(ui_lbIP, scale_y(-65));   // 160 - 65*1.882 = 37.7
     lv_obj_set_align(ui_lbIP, LV_ALIGN_CENTER);
     lv_label_set_text(ui_lbIP, "0.0.0.0");
     // ecrit sur du noir desormais, plus sur le bandeau blanc : gris clair, comme la temperature

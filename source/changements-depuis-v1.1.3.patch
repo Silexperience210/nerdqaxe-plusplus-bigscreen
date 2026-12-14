@@ -134,7 +134,7 @@ index 6cc26f3d..18f27c2a 100644
  #include "./NerdQaxePlus2/ui_img_initscreen2_png.c"
  #include "./NerdQaxePlus2/ui_img_miningscreen2_png.c"
 diff --git a/main/displays/ui.cpp b/main/displays/ui.cpp
-index 59fcf37c..cd1bcddf 100644
+index 59fcf37c..cca96e45 100644
 --- a/main/displays/ui.cpp
 +++ b/main/displays/ui.cpp
 @@ -2,6 +2,8 @@
@@ -322,7 +322,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lbEficiency, LV_ALIGN_RIGHT_MID);
      lv_label_set_text(ui_lbEficiency, "0.0");
      lv_obj_set_style_text_color(ui_lbEficiency, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -316,56 +387,62 @@ void UI::miningScreenInit(void)
+@@ -316,56 +387,61 @@ void UI::miningScreenInit(void)
      ui_lbTemp = lv_label_create(ui_MiningScreen);
      lv_obj_set_width(ui_lbTemp, LV_SIZE_CONTENT);  /// 1
      lv_obj_set_height(ui_lbTemp, LV_SIZE_CONTENT); /// 1
@@ -358,13 +358,12 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_height(ui_lbIP, LV_SIZE_CONTENT); /// 1
 -    lv_obj_set_x(ui_lbIP, -16);
 -    lv_obj_set_y(ui_lbIP, -77);
-+    // L'IP passe sous le logo de la pool : le bandeau blanc du haut ne fait que 77 px
-+    // de large (229 -> 306) et l'adresse en occupe 83 — elle debordait a gauche, sous les
-+    // flammes. Zone noire libre mesuree : y 145 -> 176, x 0 -> 207.
-+    // Axe du logo : x = 114 (mesure sur le halo, qui va de 55 a 173) ; centre vertical de la
-+    // bande libre : y = 160 (12 px sous le halo, 12 px avant le bandeau BD).
-+    lv_obj_set_x(ui_lbIP, scale_x(-84));   // 240 - 84*1.5 = 114
-+    lv_obj_set_y(ui_lbIP, 0);              // 160 + 0 = 160
++    // L'IP passe SOUS LE BANDEAU D'ICONES, pas sous le logo : le chronometre occupe
++    // x 85 -> 195 a y 152-168 (RIGHT_MID, x=-190), et une IP posee a y=160 disparaissait
++    // derriere lui. La seule bande noire libre mesuree est x 208-306 / y 30-46 : 99 px
++    // pour une adresse de 83 px. Centre a (257, 38).
++    lv_obj_set_x(ui_lbIP, scale_x(11));    // 240 + 11*1.5 = 256.5
++    lv_obj_set_y(ui_lbIP, scale_y(-65));   // 160 - 65*1.882 = 37.7
      lv_obj_set_align(ui_lbIP, LV_ALIGN_CENTER);
      lv_label_set_text(ui_lbIP, "0.0.0.0");
 -    lv_obj_set_style_text_color(ui_lbIP, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
@@ -400,7 +399,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lbHashrate, LV_ALIGN_RIGHT_MID);
      lv_label_set_text(ui_lbHashrate, "0,0");
      lv_obj_set_style_text_color(ui_lbHashrate, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -376,45 +453,666 @@ void UI::miningScreenInit(void)
+@@ -376,45 +452,666 @@ void UI::miningScreenInit(void)
      ui_lbRPM = lv_label_create(ui_MiningScreen);
      lv_obj_set_width(ui_lbRPM, LV_SIZE_CONTENT);  /// 1
      lv_obj_set_height(ui_lbRPM, LV_SIZE_CONTENT); /// 1
@@ -1077,7 +1076,7 @@ index 59fcf37c..cd1bcddf 100644
  void UI::settingsScreenInit(void)
  {
      ui_SettingsScreen = lv_obj_create(NULL);
-@@ -431,8 +1129,8 @@ void UI::settingsScreenInit(void)
+@@ -431,8 +1128,8 @@ void UI::settingsScreenInit(void)
      ui_lbIPSet = lv_label_create(ui_SettingsScreen);
      lv_obj_set_width(ui_lbIPSet, LV_SIZE_CONTENT);  /// 1
      lv_obj_set_height(ui_lbIPSet, LV_SIZE_CONTENT); /// 1
@@ -1088,7 +1087,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lbIPSet, LV_ALIGN_CENTER);
      lv_label_set_text(ui_lbIPSet, "--");
      lv_obj_set_style_text_color(ui_lbIPSet, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -443,8 +1141,8 @@ void UI::settingsScreenInit(void)
+@@ -443,8 +1140,8 @@ void UI::settingsScreenInit(void)
      ui_lbBestDifficultySet = lv_label_create(ui_SettingsScreen);
      lv_obj_set_width(ui_lbBestDifficultySet, LV_SIZE_CONTENT);  /// 1
      lv_obj_set_height(ui_lbBestDifficultySet, LV_SIZE_CONTENT); /// 1
@@ -1099,7 +1098,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lbBestDifficultySet, LV_ALIGN_LEFT_MID);
      lv_label_set_text(ui_lbBestDifficultySet, "--");
      lv_obj_set_style_text_color(ui_lbBestDifficultySet, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -455,8 +1153,8 @@ void UI::settingsScreenInit(void)
+@@ -455,8 +1152,8 @@ void UI::settingsScreenInit(void)
      ui_lbPoolNr = lv_label_create(ui_SettingsScreen);
      lv_obj_set_width(ui_lbPoolNr, LV_SIZE_CONTENT);  /// 1
      lv_obj_set_height(ui_lbPoolNr, LV_SIZE_CONTENT); /// 1
@@ -1110,7 +1109,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lbPoolNr, LV_ALIGN_LEFT_MID);
      lv_label_set_text(ui_lbPoolNr, "");
      lv_obj_set_style_text_color(ui_lbPoolNr, lv_color_hex(0xffffff), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -467,8 +1165,8 @@ void UI::settingsScreenInit(void)
+@@ -467,8 +1164,8 @@ void UI::settingsScreenInit(void)
      ui_lbVcoreSet = lv_label_create(ui_SettingsScreen);
      lv_obj_set_width(ui_lbVcoreSet, LV_SIZE_CONTENT);  /// 1
      lv_obj_set_height(ui_lbVcoreSet, LV_SIZE_CONTENT); /// 1
@@ -1121,7 +1120,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lbVcoreSet, LV_ALIGN_LEFT_MID);
      lv_label_set_text(ui_lbVcoreSet, "--");
      lv_obj_set_style_text_color(ui_lbVcoreSet, lv_color_hex(0xDEDADE), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -479,8 +1177,8 @@ void UI::settingsScreenInit(void)
+@@ -479,8 +1176,8 @@ void UI::settingsScreenInit(void)
      ui_lbFreqSet = lv_label_create(ui_SettingsScreen);
      lv_obj_set_width(ui_lbFreqSet, LV_SIZE_CONTENT);  /// 1
      lv_obj_set_height(ui_lbFreqSet, LV_SIZE_CONTENT); /// 1
@@ -1132,7 +1131,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lbFreqSet, LV_ALIGN_LEFT_MID);
      lv_label_set_text(ui_lbFreqSet, "--");
      lv_obj_set_style_text_color(ui_lbFreqSet, lv_color_hex(0xDEDADE), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -491,8 +1189,8 @@ void UI::settingsScreenInit(void)
+@@ -491,8 +1188,8 @@ void UI::settingsScreenInit(void)
      ui_lbFanSet = lv_label_create(ui_SettingsScreen);
      lv_obj_set_width(ui_lbFanSet, LV_SIZE_CONTENT);  /// 1
      lv_obj_set_height(ui_lbFanSet, LV_SIZE_CONTENT); /// 1
@@ -1143,7 +1142,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lbFanSet, LV_ALIGN_LEFT_MID);
      lv_label_set_text(ui_lbFanSet, "AUTO");
      lv_obj_set_style_text_color(ui_lbFanSet, lv_color_hex(0xDEDADE), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -503,8 +1201,8 @@ void UI::settingsScreenInit(void)
+@@ -503,8 +1200,8 @@ void UI::settingsScreenInit(void)
      ui_lbPoolSet = lv_label_create(ui_SettingsScreen);
      lv_obj_set_width(ui_lbPoolSet, LV_SIZE_CONTENT);  /// 1
      lv_obj_set_height(ui_lbPoolSet, LV_SIZE_CONTENT); /// 1
@@ -1154,7 +1153,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lbPoolSet, LV_ALIGN_LEFT_MID);
      lv_label_set_text(ui_lbPoolSet, "--");
      lv_obj_set_style_text_color(ui_lbPoolSet, lv_color_hex(0xDEDADE), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -515,8 +1213,8 @@ void UI::settingsScreenInit(void)
+@@ -515,8 +1212,8 @@ void UI::settingsScreenInit(void)
      ui_lbHashrateSet = lv_label_create(ui_SettingsScreen);
      lv_obj_set_width(ui_lbHashrateSet, LV_SIZE_CONTENT);  /// 1
      lv_obj_set_height(ui_lbHashrateSet, LV_SIZE_CONTENT); /// 1
@@ -1165,7 +1164,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lbHashrateSet, LV_ALIGN_RIGHT_MID);
      lv_label_set_text(ui_lbHashrateSet, "--");
      lv_obj_set_style_text_color(ui_lbHashrateSet, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -527,8 +1225,8 @@ void UI::settingsScreenInit(void)
+@@ -527,8 +1224,8 @@ void UI::settingsScreenInit(void)
      ui_lbShares = lv_label_create(ui_SettingsScreen);
      lv_obj_set_width(ui_lbShares, LV_SIZE_CONTENT);  /// 1
      lv_obj_set_height(ui_lbShares, LV_SIZE_CONTENT); /// 1
@@ -1176,7 +1175,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lbShares, LV_ALIGN_RIGHT_MID);
      lv_label_set_text(ui_lbShares, "0/0");
      lv_obj_set_style_text_color(ui_lbShares, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -539,8 +1237,8 @@ void UI::settingsScreenInit(void)
+@@ -539,8 +1236,8 @@ void UI::settingsScreenInit(void)
      ui_lbPortSet = lv_label_create(ui_SettingsScreen);
      lv_obj_set_width(ui_lbPortSet, LV_SIZE_CONTENT);  /// 1
      lv_obj_set_height(ui_lbPortSet, LV_SIZE_CONTENT); /// 1
@@ -1187,7 +1186,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lbPortSet, LV_ALIGN_LEFT_MID);
      lv_label_set_text(ui_lbPortSet, "--");
      lv_obj_set_style_text_color(ui_lbPortSet, lv_color_hex(0xDEDADE), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -588,8 +1286,8 @@ void UI::bTCScreenInit(void)
+@@ -588,8 +1285,8 @@ void UI::bTCScreenInit(void)
      ui_lblBTCPrice = lv_label_create(ui_BTCScreen);
      lv_obj_set_width(ui_lblBTCPrice, LV_SIZE_CONTENT);  /// 1
      lv_obj_set_height(ui_lblBTCPrice, LV_SIZE_CONTENT); /// 1
@@ -1198,7 +1197,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lblBTCPrice, LV_ALIGN_LEFT_MID);
      lv_label_set_text(ui_lblBTCPrice, "0$");
      lv_obj_set_style_text_color(ui_lblBTCPrice, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -599,8 +1297,8 @@ void UI::bTCScreenInit(void)
+@@ -599,8 +1296,8 @@ void UI::bTCScreenInit(void)
      /*ui_lblPriceInc = lv_label_create(ui_BTCScreen);
      lv_obj_set_width(ui_lblPriceInc, LV_SIZE_CONTENT);   /// 1
      lv_obj_set_height(ui_lblPriceInc, LV_SIZE_CONTENT);    /// 1
@@ -1209,7 +1208,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lblPriceInc, LV_ALIGN_LEFT_MID);
      lv_label_set_text(ui_lblPriceInc, "--");
      lv_obj_set_style_text_color(ui_lblPriceInc, lv_color_hex(0x07FF2A), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -610,8 +1308,8 @@ void UI::bTCScreenInit(void)
+@@ -610,8 +1307,8 @@ void UI::bTCScreenInit(void)
      ui_lblHashPrice = lv_label_create(ui_BTCScreen);
      lv_obj_set_width(ui_lblHashPrice, LV_SIZE_CONTENT);  /// 1
      lv_obj_set_height(ui_lblHashPrice, LV_SIZE_CONTENT); /// 1
@@ -1220,7 +1219,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lblHashPrice, LV_ALIGN_LEFT_MID);
      lv_label_set_text(ui_lblHashPrice, "500,0");
      lv_obj_set_style_text_color(ui_lblHashPrice, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -622,8 +1320,8 @@ void UI::bTCScreenInit(void)
+@@ -622,8 +1319,8 @@ void UI::bTCScreenInit(void)
      ui_lblTempPrice = lv_label_create(ui_BTCScreen);
      lv_obj_set_width(ui_lblTempPrice, LV_SIZE_CONTENT);  /// 1
      lv_obj_set_height(ui_lblTempPrice, LV_SIZE_CONTENT); /// 1
@@ -1231,7 +1230,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lblTempPrice, LV_ALIGN_LEFT_MID);
      lv_label_set_text(ui_lblTempPrice, "24");
      lv_obj_set_style_text_color(ui_lblTempPrice, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -649,8 +1347,8 @@ void UI::globalStatsScreenInit(void)
+@@ -649,8 +1346,8 @@ void UI::globalStatsScreenInit(void)
      ui_lblHalvingPercent = lv_label_create(ui_GlobalStats);
      lv_obj_set_width(ui_lblHalvingPercent, LV_SIZE_CONTENT);   /// 1
      lv_obj_set_height(ui_lblHalvingPercent, LV_SIZE_CONTENT);    /// 1
@@ -1242,7 +1241,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lblHalvingPercent, LV_ALIGN_CENTER);
      lv_label_set_text(ui_lblHalvingPercent, "95%");
      lv_obj_set_style_text_color(ui_lblHalvingPercent, lv_color_hex(0xC6C6C5), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -661,8 +1359,8 @@ void UI::globalStatsScreenInit(void)
+@@ -661,8 +1358,8 @@ void UI::globalStatsScreenInit(void)
      ui_lblBlock = lv_label_create(ui_GlobalStats);
      lv_obj_set_width(ui_lblBlock, LV_SIZE_CONTENT);   /// 1
      lv_obj_set_height(ui_lblBlock, LV_SIZE_CONTENT);    /// 1
@@ -1253,7 +1252,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lblBlock, LV_ALIGN_RIGHT_MID);
      lv_label_set_text(ui_lblBlock, "881.557");
      lv_obj_set_style_text_color(ui_lblBlock, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -673,8 +1371,8 @@ void UI::globalStatsScreenInit(void)
+@@ -673,8 +1370,8 @@ void UI::globalStatsScreenInit(void)
      ui_lblBlocksToHalving = lv_label_create(ui_GlobalStats);
      lv_obj_set_width(ui_lblBlocksToHalving, LV_SIZE_CONTENT);   /// 1
      lv_obj_set_height(ui_lblBlocksToHalving, LV_SIZE_CONTENT);    /// 1
@@ -1264,7 +1263,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lblBlocksToHalving, LV_ALIGN_CENTER);
      lv_label_set_text(ui_lblBlocksToHalving, "210.000");
      lv_obj_set_style_text_color(ui_lblBlocksToHalving, lv_color_hex(0xC6C6C5), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -685,8 +1383,8 @@ void UI::globalStatsScreenInit(void)
+@@ -685,8 +1382,8 @@ void UI::globalStatsScreenInit(void)
      ui_lblDifficulty = lv_label_create(ui_GlobalStats);
      lv_obj_set_width(ui_lblDifficulty, LV_SIZE_CONTENT);   /// 1
      lv_obj_set_height(ui_lblDifficulty, LV_SIZE_CONTENT);    /// 1
@@ -1275,7 +1274,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lblDifficulty, LV_ALIGN_RIGHT_MID);
      lv_label_set_text(ui_lblDifficulty, "81T");
      lv_obj_set_style_text_color(ui_lblDifficulty, lv_color_hex(0xC6C6C5), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -697,8 +1395,8 @@ void UI::globalStatsScreenInit(void)
+@@ -697,8 +1394,8 @@ void UI::globalStatsScreenInit(void)
      ui_lblGlobalHash = lv_label_create(ui_GlobalStats);
      lv_obj_set_width(ui_lblGlobalHash, LV_SIZE_CONTENT);   /// 1
      lv_obj_set_height(ui_lblGlobalHash, LV_SIZE_CONTENT);    /// 1
@@ -1286,7 +1285,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lblGlobalHash, LV_ALIGN_RIGHT_MID);
      lv_label_set_text(ui_lblGlobalHash, "751,45");
      lv_obj_set_style_text_color(ui_lblGlobalHash, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -709,8 +1407,8 @@ void UI::globalStatsScreenInit(void)
+@@ -709,8 +1406,8 @@ void UI::globalStatsScreenInit(void)
      ui_lbllowFee = lv_label_create(ui_GlobalStats);
      lv_obj_set_width(ui_lbllowFee, LV_SIZE_CONTENT);   /// 1
      lv_obj_set_height(ui_lbllowFee, LV_SIZE_CONTENT);    /// 1
@@ -1297,7 +1296,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lbllowFee, LV_ALIGN_CENTER);
      lv_label_set_text(ui_lbllowFee, "2");
      lv_obj_set_style_text_color(ui_lbllowFee, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -721,8 +1419,8 @@ void UI::globalStatsScreenInit(void)
+@@ -721,8 +1418,8 @@ void UI::globalStatsScreenInit(void)
      ui_lblmedFee = lv_label_create(ui_GlobalStats);
      lv_obj_set_width(ui_lblmedFee, LV_SIZE_CONTENT);   /// 1
      lv_obj_set_height(ui_lblmedFee, LV_SIZE_CONTENT);    /// 1
@@ -1308,7 +1307,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lblmedFee, LV_ALIGN_CENTER);
      lv_label_set_text(ui_lblmedFee, "200");
      lv_obj_set_style_text_color(ui_lblmedFee, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -733,8 +1431,8 @@ void UI::globalStatsScreenInit(void)
+@@ -733,8 +1430,8 @@ void UI::globalStatsScreenInit(void)
      ui_lblhighFee = lv_label_create(ui_GlobalStats);
      lv_obj_set_width(ui_lblhighFee, LV_SIZE_CONTENT);   /// 1
      lv_obj_set_height(ui_lblhighFee, LV_SIZE_CONTENT);    /// 1
@@ -1319,7 +1318,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(ui_lblhighFee, LV_ALIGN_CENTER);
      lv_label_set_text(ui_lblhighFee, "1000");
      lv_obj_set_style_text_color(ui_lblhighFee, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -787,10 +1485,9 @@ void UI::createQRScreen(uint8_t *buf, int size) {
+@@ -787,10 +1484,9 @@ void UI::createQRScreen(uint8_t *buf, int size) {
          lv_obj_set_style_text_font(label, &ui_font_OpenSansBold14, LV_PART_MAIN | LV_STATE_DEFAULT);
          lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
  
@@ -1332,7 +1331,7 @@ index 59fcf37c..cd1bcddf 100644
          lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
          lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
  
-@@ -851,7 +1548,7 @@ void UI::showErrorOverlay(const char *error_message, uint32_t error_code)
+@@ -851,7 +1547,7 @@ void UI::showErrorOverlay(const char *error_message, uint32_t error_code)
  
      // Create a container for the overlay
      ui_errOverlayContainer = lv_obj_create(current_screen);
@@ -1341,7 +1340,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_align(ui_errOverlayContainer, LV_ALIGN_CENTER, 0, -20); // Center the overlay on the screen
  
      // Disable scrollbars for the container
-@@ -866,8 +1563,8 @@ void UI::showErrorOverlay(const char *error_message, uint32_t error_code)
+@@ -866,8 +1562,8 @@ void UI::showErrorOverlay(const char *error_message, uint32_t error_code)
      lv_obj_t *error_label = lv_label_create(ui_errOverlayContainer);
      lv_obj_set_width(error_label, LV_SIZE_CONTENT);  // Adjust width based on content
      lv_obj_set_height(error_label, LV_SIZE_CONTENT); // Adjust height based on content
@@ -1352,7 +1351,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(error_label, LV_ALIGN_TOP_MID); // Align top-middle
      lv_label_set_text(error_label, error_message); // Set the error message text
      lv_obj_set_style_text_color(error_label, lv_color_hex(0xe60000), LV_PART_MAIN | LV_STATE_DEFAULT);
-@@ -880,8 +1577,8 @@ void UI::showErrorOverlay(const char *error_message, uint32_t error_code)
+@@ -880,8 +1576,8 @@ void UI::showErrorOverlay(const char *error_message, uint32_t error_code)
      lv_obj_t *code_label = lv_label_create(ui_errOverlayContainer);
      lv_obj_set_width(code_label, LV_SIZE_CONTENT);  // Adjust width based on content
      lv_obj_set_height(code_label, LV_SIZE_CONTENT); // Adjust height based on content
@@ -1363,7 +1362,7 @@ index 59fcf37c..cd1bcddf 100644
      lv_obj_set_align(code_label, LV_ALIGN_BOTTOM_MID); // Align bottom-middle
  
      // Format the error code message
-@@ -950,6 +1647,8 @@ void UI::init(Board* board, DisplayDriver *display)
+@@ -950,6 +1646,8 @@ void UI::init(Board* board, DisplayDriver *display)
      splash2ScreenInit();
      portalScreenInit();
      miningScreenInit();
