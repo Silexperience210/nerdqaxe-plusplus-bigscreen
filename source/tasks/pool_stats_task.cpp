@@ -145,6 +145,7 @@ void PoolStats::chargerHistorique()
 // construction — pas besoin de parier sur ce que malloc placerait en PSRAM.
 static EventGroupHandle_t s_egSauvegarde = nullptr;
 #define BIT_SAUVE BIT0
+#define BIT_CHARGE_FINI BIT1
 
 static StaticTask_t s_tcbEcriture;
 // Attention : sur Xtensa, StackType_t fait 1 OCTET — la taille du tableau est donc
@@ -156,6 +157,11 @@ static StackType_t s_pileEcriture[4096];
 
 static void tache_ecriture_nvs(void *pvParameters)
 {
+    // La LECTURE de l'anneau passe par ici aussi : nvs_get_blob désactive le cache comme
+    // nvs_commit. Au tout premier demarrage la cle n'existe pas, l'appel ne lit rien et
+    // rien ne se voyait ; des qu'un anneau est enregistre, la lecture plante au boot.
+    POOL_STATS.chargerHistorique();
+    xEventGroupSetBits(s_egSauvegarde, BIT_CHARGE_FINI);
     while (true) {
         xEventGroupWaitBits(s_egSauvegarde, BIT_SAUVE, pdTRUE, pdFALSE, portMAX_DELAY);
         POOL_STATS.ecrireHistoriqueNvs();
@@ -196,14 +202,17 @@ void PoolStats::taskWrapper(void *pvParameters)
 
 void PoolStats::task()
 {
-    chargerHistorique();
-
-    // tâche d'écriture NVS, pile statique en RAM interne (voir tache_ecriture_nvs)
+    // tâche d'écriture NVS, pile statique en RAM interne (voir tache_ecriture_nvs).
+    // Elle porte AUSSI la lecture de l'anneau : le lire depuis la tâche à pile PSRAM plante
+    // dès que l'anneau existe en NVS (nvs_get_blob désactive le cache).
     if (!s_egSauvegarde) {
         s_egSauvegarde = xEventGroupCreate();
         if (s_egSauvegarde) {
             xTaskCreateStatic(tache_ecriture_nvs, "pool nvs", 4096, NULL, 2, s_pileEcriture,
                               &s_tcbEcriture);
+            // garde-fou : on n'attend pas la lecture plus de 2 s
+            xEventGroupWaitBits(s_egSauvegarde, BIT_CHARGE_FINI, pdTRUE, pdFALSE,
+                                pdMS_TO_TICKS(2000));
         } else {
             ESP_LOGW(TAG, "groupe d'evenements indisponible : historique non persistant");
         }

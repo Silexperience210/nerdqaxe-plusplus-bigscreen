@@ -76,6 +76,11 @@ La découpe est définie par la distance au centre du moyeu :
 | Vitesse de rotation | dérivée de `getFanRPM()` : 2 000 tr/min → 7 s/tour, 4 000 tr/min → 2 s |
 | Symbole ₿ | image fixe 35×35, superposée en `(97, 67)` |
 
+La rotation est **volontairement ralentie** : un ventilateur à 2 000 tr/min fait 33 tours par
+seconde (0,03 s par tour), un rythme que l'œil ne peut pas suivre sur une dalle — l'animation
+suit le régime, elle n'en reproduit pas la vitesse. La valeur affichée sur un site ou dans une
+documentation doit dire « ralentie », pas « à la vitesse réelle ».
+
 Le centre du moyeu se mesure sur le disque central et non sur la boîte englobante des pixels
 clairs : celle-ci inclut les flammes et décale la découpe d'environ 19 px.
 

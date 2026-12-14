@@ -411,11 +411,17 @@ void UI::miningScreenInit(void)
     ui_lbIP = lv_label_create(ui_MiningScreen);
     lv_obj_set_width(ui_lbIP, LV_SIZE_CONTENT);  /// 1
     lv_obj_set_height(ui_lbIP, LV_SIZE_CONTENT); /// 1
-    lv_obj_set_x(ui_lbIP, scale_x(-16));
-    lv_obj_set_y(ui_lbIP, scale_y(-77));
+    // L'IP passe sous le logo de la pool : le bandeau blanc du haut ne fait que 77 px
+    // de large (229 -> 306) et l'adresse en occupe 83 — elle debordait a gauche, sous les
+    // flammes. Zone noire libre mesuree : y 145 -> 176, x 0 -> 207.
+    // Axe du logo : x = 114 (mesure sur le halo, qui va de 55 a 173) ; centre vertical de la
+    // bande libre : y = 160 (12 px sous le halo, 12 px avant le bandeau BD).
+    lv_obj_set_x(ui_lbIP, scale_x(-84));   // 240 - 84*1.5 = 114
+    lv_obj_set_y(ui_lbIP, 0);              // 160 + 0 = 160
     lv_obj_set_align(ui_lbIP, LV_ALIGN_CENTER);
     lv_label_set_text(ui_lbIP, "0.0.0.0");
-    lv_obj_set_style_text_color(ui_lbIP, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
+    // ecrit sur du noir desormais, plus sur le bandeau blanc : gris clair, comme la temperature
+    lv_obj_set_style_text_color(ui_lbIP, lv_color_hex(0xDEDADE), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_opa(ui_lbIP, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_align(ui_lbIP, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_font(ui_lbIP, UI_FONT_IP, LV_PART_MAIN | LV_STATE_DEFAULT);

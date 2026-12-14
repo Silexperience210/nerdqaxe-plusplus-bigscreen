@@ -2,7 +2,7 @@
 
 # Binaires de l'écriture par morceaux (dossier firmware/), qui préserve la configuration
 c60c4d13a4fe97f355f9af85b49098b41b225e98a96d7b34fcadd0b4653d1299  depart-0x0-bootloader.bin
-240359e4165c9e8cba8d87560624eb4a047de2d14359ca6ca796cc5b2baa7c75  depart-0x10000-application.bin
+87df6692b3de5aacf7484f22e738a91dfb72c6b58db58d537824460609079013  depart-0x10000-application.bin
 7f1fb12c041e0745ee4a59ca774f0c1af7d1e7434b621967e9a75ece8f8a0f7b  depart-0x610000-interface-web.bin
 b9eb9ad3b8cfe1c9c1a37afcace212505fee90d4d89ae7243bb3c26b6048a2f6  depart-0x8000-partitions.bin
 7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f  depart-0x1510000-ota.bin

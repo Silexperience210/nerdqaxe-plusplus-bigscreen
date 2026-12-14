@@ -1,5 +1,32 @@
 # Journal des modifications
 
+## 1.0.2 — l'IP repasse sous le logo, et l'anneau ne plante plus au démarrage
+
+Deux corrections.
+
+**L'anneau d'historique plantait au démarrage.** La 1.0.1 avait déplacé l'écriture NVS dans
+une tâche à pile statique, mais pas sa **lecture** : `chargerHistorique()` fait `nvs_get_blob`,
+et lire la flash désactive le cache exactement comme y écrire. Conséquence : `SYSTEM.RESET_PANIC`
+environ 22 secondes après chaque démarrage, en boucle.
+
+Le défaut n'était pas visible au premier démarrage — la clé `anneau` n'existe pas encore, donc
+`nvs_get_blob` échouait sans lire la flash. Il n'apparaît qu'une fois un anneau enregistré
+(10 mesures, soit 10 minutes de fonctionnement).
+
+Lecture et écriture passent maintenant toutes deux par la tâche à pile statique ; la tâche de
+la pool attend qu'elle ait fini de lire, avec un garde-fou de 2 secondes.
+
+**L'adresse IP n'est plus recouverte.** Le logo de la pool, posé en (55, 12) sur 119×131 px,
+cachait le début de l'IP affichée dans le bandeau du haut — ce bandeau ne fait que 77 px de
+large (229 → 306) alors que l'adresse en occupe 83. L'IP passe sous le logo, dans la zone noire
+libre, centrée sur son axe (x = 114) à 12 px du halo de flammes comme du bandeau du bas.
+
+| Point | Valeur |
+|---|---|
+| Panique avant correction | 22 s après le démarrage, en boucle |
+| Vérification | 14 minutes d'uptime, 111 mesures, aucune panique |
+| Position de l'IP | x = 114 (axe du logo), y = 160, gris clair 0xDEDADE |
+
 ## 1.0.1 — correction d'un redémarrage toutes les 10 minutes
 
 L'écriture de l'historique de la tuile de pool provoquait un plantage du microcontrôleur

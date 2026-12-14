@@ -58,9 +58,12 @@ class PoolStats {
 
     void interrogerPool();
     void sauvegarderHistorique();
-    void chargerHistorique();
 
   public:
+    /// Lit l'anneau en NVS. Même contrainte que l'écriture : la LECTURE de la flash
+    /// désactive aussi le cache, donc une pile PSRAM devient inaccessible. À n'appeler
+    /// que depuis la tâche à pile statique.
+    void chargerHistorique();
     static void taskWrapper(void *pvParameters);
     void task();
 
