@@ -1,5 +1,33 @@
 # Journal des modifications
 
+## 1.0.1 — correction d'un redémarrage toutes les 10 minutes
+
+L'écriture de l'historique de la tuile de pool provoquait un plantage du microcontrôleur
+environ 640 secondes après chaque démarrage : la machine redémarrait en boucle, ce qui se
+manifestait par des déconnexions intermittentes.
+
+Cause : la tâche qui interroge la pool tourne sur une pile en PSRAM, et l'enregistrement de
+l'historique écrivait en NVS depuis cette tâche. L'écriture en flash désactive le cache
+mémoire, or une pile en PSRAM n'est accessible qu'à travers ce cache — le processeur perdait
+l'accès à sa propre pile. L'assertion du firmware le dit mot pour mot :
+
+```
+spi_flash_disable_interrupts_caches_and_other_cpu cache_utils.c:152
+    (esp_task_stack_is_sane_cache_disabled())
+```
+
+Correction : l'écriture NVS est déléguée à une tâche dédiée, dont la pile est statique et
+donc située en RAM interne. C'est la règle que le firmware d'origine documente déjà dans
+`nvs_config.cpp` pour sa propre configuration.
+
+| Point | Valeur |
+|---|---|
+| Période observée avant correction | 633 à 646 s, systématique |
+| Pile de la tâche d'écriture | 4 096 octets, statique (RAM interne) |
+| Vérification | 18 minutes de fonctionnement continu, 17 mesures enregistrées, aucune panique |
+
+Remerciements à ceux qui ont signalé le symptôme.
+
 ## 1.0.0
 
 Base : ESP-Miner-NerdQAxePlus v1.1.3, avec portage de l'affichage en 480×320.

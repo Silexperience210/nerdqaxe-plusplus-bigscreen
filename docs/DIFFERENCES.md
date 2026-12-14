@@ -141,6 +141,33 @@ correspond alors au temps de fonctionnement rapporté au délai théorique.
 L'anneau de 120 mesures réside en RAM et n'est écrit en NVS qu'une mesure sur dix, soit
 144 écritures par jour au lieu de 1 440. La courbe est conservée au redémarrage.
 
+**L'écriture NVS se fait dans une tâche dédiée, à pile en RAM interne.** La tâche qui interroge
+la pool tourne sur une pile en PSRAM (`xTaskCreatePSRAM`). Or `nvs_commit()` écrit en flash,
+ce qui désactive le cache — et une pile en PSRAM n'est accessible qu'à travers ce cache. Écrire
+en NVS depuis cette tâche fait donc perdre au processeur l'accès à sa propre pile :
+
+```
+assert failed: spi_flash_disable_interrupts_caches_and_other_cpu cache_utils.c:152
+    (esp_task_stack_is_sane_cache_disabled())
+```
+
+Symptôme : `SYSTEM.RESET_PANIC` puis redémarrage, systématiquement 640 s après le démarrage
+(10 mesures × 60 s). C'est la règle que `nvs_config.cpp` énonce déjà pour la configuration du
+firmware : l'écriture NVS doit partir d'une tâche créée avec `xTaskCreate()`, jamais avec
+`xTaskCreatePSRAM()`.
+
+| Élément | Valeur |
+|---|---|
+| Tâche d'écriture | « pool nvs », créée par `xTaskCreateStatic` |
+| Pile | 4 096 octets, tableau statique (BSS) donc en RAM interne |
+| Synchronisation | `EventGroup`, la tâche de la pool ne fait que lever un drapeau |
+
+Deux pièges à connaître : sur Xtensa, `StackType_t` fait **1 octet**, donc la taille d'un
+tableau `StackType_t[]` est directement en octets (une pile de 768 y fait 768 octets, pas
+3 072 — et `nvs_open` la déborde : `Stack canary watchpoint triggered`) ; et `xTaskCreate`
+peut placer sa pile en PSRAM selon la configuration de l'allocateur, d'où le recours à une
+pile statique.
+
 ## 5. Écran Chauffage
 
 | Donnée | Calcul |

@@ -1,5 +1,17 @@
+diff --git a/main/CMakeLists.txt b/main/CMakeLists.txt
+index 0c7f33dc..b8f4f0ae 100755
+--- a/main/CMakeLists.txt
++++ b/main/CMakeLists.txt
+@@ -91,6 +91,7 @@ SRCS
+     "./tasks/power_management_task.cpp"
+     "./tasks/hashrate_monitor_task.cpp"
+     "./tasks/apis_task.cpp"
++    "./tasks/pool_stats_task.cpp"
+     "./tasks/wifi_health.cpp"
+     "./tasks/can_task.cpp"
+     "./tasks/can_sender.cpp"
 diff --git a/main/displays/displayDriver.cpp b/main/displays/displayDriver.cpp
-index d8fd48dc..ddad61bb 100644
+index 7cc4963e..ddad61bb 100644
 --- a/main/displays/displayDriver.cpp
 +++ b/main/displays/displayDriver.cpp
 @@ -40,6 +40,9 @@ static const char *TAG = "TDisplayS3";
@@ -72,34 +84,7 @@ index d8fd48dc..ddad61bb 100644
          }
          break;
      case UiState::ShowQR:
-@@ -781,14 +819,26 @@ lv_obj_t *DisplayDriver::initTDisplayS3(void)
-     esp_lcd_panel_swap_xy(panel_handle, true);
- 
-     Board *board = SYSTEM_MODULE.getBoard();
-+#ifdef BIGSCREEN_480x320
-+    // Single-axis mirror (below) produces a mirror-image reflection on this
-+    // panel instead of a true rotation. Mirroring both axes together (or
-+    // neither) is a proper 180-degree rotation instead.
-+    bool flip_screen = board->isFlipScreenEnabled();
-+    esp_lcd_panel_mirror(panel_handle, flip_screen, flip_screen);
-+#else
-     if (!board->isFlipScreenEnabled()) {
-         esp_lcd_panel_mirror(panel_handle, true, false);
-     } else {
-         esp_lcd_panel_mirror(panel_handle, false, true);
-     }
-+#endif
- 
-     // the gap is LCD panel specific, even panels with the same driver IC, can have different gap value
-+#ifdef BIGSCREEN_480x320
-+    esp_lcd_panel_set_gap(panel_handle, 0, 0);
-+#else
-     esp_lcd_panel_set_gap(panel_handle, 0, 35);
-+#endif
- 
-     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel_handle, true));
- 
-@@ -1006,6 +1056,11 @@ void DisplayDriver::updateGlobalState(int pool)
+@@ -1018,6 +1056,11 @@ void DisplayDriver::updateGlobalState(int pool)
  
      if (m_ui->ui_MiningScreen == NULL)
          return;
@@ -112,49 +97,10 @@ index d8fd48dc..ddad61bb 100644
          return;
  
 diff --git a/main/displays/displayDriver.h b/main/displays/displayDriver.h
-index a4664ec4..552d109d 100644
+index b80a9fa0..552d109d 100644
 --- a/main/displays/displayDriver.h
 +++ b/main/displays/displayDriver.h
-@@ -19,7 +19,6 @@
- #define PIN_BUTTON_2 (gpio_num_t) 0  // Button 2 GPIO pin
- 
- // Display settings
--#define TDISPLAYS3_LCD_PIXEL_CLOCK_HZ (6528000)                             // Pixel clock for LCD in Hz (60 FPS, 170 x 320 pixels)
- #define TDISPLAYS3_LCD_BK_LIGHT_ON_LEVEL 1                                  // Backlight ON level (1: ON, 0: OFF)
- #define TDISPLAYS3_LCD_BK_LIGHT_OFF_LEVEL !TDISPLAYS3_LCD_BK_LIGHT_ON_LEVEL // Backlight OFF level
- 
-@@ -42,10 +41,26 @@
- #define TDISPLAYS3_PIN_NUM_RST (gpio_num_t) 5       // LCD reset pin
- #define TDISPLAYS3_PIN_NUM_BK_LIGHT (gpio_num_t) 38 // LCD backlight control pin
- 
--// LCD resolution and buffer size
--#define TDISPLAYS3_LCD_H_RES 320                                            // Horizontal resolution
--#define TDISPLAYS3_LCD_V_RES 170                                            // Vertical resolution
--#define LVGL_LCD_BUF_SIZE (TDISPLAYS3_LCD_H_RES * TDISPLAYS3_LCD_V_RES) / 4 // Buffer size for display
-+// LCD resolution and buffer size - configurable for different display sizes
-+#ifdef BIGSCREEN_480x320
-+    // 480x320 big screen configuration
-+    #define TDISPLAYS3_LCD_H_RES 480 // Horizontal resolution
-+    #define TDISPLAYS3_LCD_V_RES 320 // Vertical resolution
-+    #define LVGL_LCD_BUF_SIZE (TDISPLAYS3_LCD_H_RES * TDISPLAYS3_LCD_V_RES) / 6 // Buffer size for display
-+    #define TDISPLAYS3_LCD_PIXEL_CLOCK_HZ (TDISPLAYS3_LCD_H_RES * TDISPLAYS3_LCD_V_RES * 80) // Pixel clock for 480x320
-+    #define TDISPLAYS3_ENABLE_SCALING 1  // Enable content scaling
-+    #define TDISPLAYS3_SCALE_FACTOR 3.0f // Scale factor for larger display
-+    #define TDISPLAYS3_ZOOM_LEVEL (uint16_t) (256 * TDISPLAYS3_SCALE_FACTOR) // For compatibility
-+#else
-+    // Default 320x170 standard screen configuration
-+    #define TDISPLAYS3_LCD_H_RES 320                                            // Horizontal resolution
-+    #define TDISPLAYS3_LCD_V_RES 170                                            // Vertical resolution
-+    #define LVGL_LCD_BUF_SIZE (TDISPLAYS3_LCD_H_RES * TDISPLAYS3_LCD_V_RES) / 4 // Buffer size for display
-+    #define TDISPLAYS3_LCD_PIXEL_CLOCK_HZ (6528000)                             // Pixel clock for 320x170 (60 FPS)
-+    #define TDISPLAYS3_ENABLE_SCALING 0  // No scaling for standard display
-+    #define TDISPLAYS3_SCALE_FACTOR 1.0f // No scaling
-+    #define TDISPLAYS3_ZOOM_LEVEL 256    // Standard zoom
-+#endif
- 
- // Bit sizes for LCD commands and parameters
- #define TDISPLAYS3_LCD_CMD_BITS 8   // Bits for LCD commands
-@@ -81,6 +96,8 @@ class DisplayDriver {
+@@ -96,6 +96,8 @@ class DisplayDriver {
          SettingsScreen,
          BTCScreen,
          GlobalStats,
@@ -164,43 +110,29 @@ index a4664ec4..552d109d 100644
          Identify,
          PowerOff,
 diff --git a/main/displays/images/themes/themes.c b/main/displays/images/themes/themes.c
-index 5fe9d28b..18f27c2a 100644
+index 6cc26f3d..18f27c2a 100644
 --- a/main/displays/images/themes/themes.c
 +++ b/main/displays/images/themes/themes.c
-@@ -26,6 +26,25 @@
- #include "./NerdEko/ui_img_splashscreen2_png.c"
- #include "./NerdEko/ui_img_globalStats_png.c"
- 
-+// NerdQAxe++ (plus2) theme assets. Same LVGL symbol names in both sets, so only
-+// one may be compiled — selected by the BIGSCREEN_480x320 flag (set via BIGSCREEN=1).
-+//   BIGSCREEN build -> 480x320 (3.5") assets
-+//   default build   -> upstream's original 320x170 assets
-+#ifdef BIGSCREEN_480x320
-+#include "./NerdQaxePlus2_480x320/ui_img_initscreen2_png.c"
+@@ -32,12 +32,18 @@
+ //   default build   -> upstream's original 320x170 assets
+ #ifdef BIGSCREEN_480x320
+ #include "./NerdQaxePlus2_480x320/ui_img_initscreen2_png.c"
+-#include "./NerdQaxePlus2_480x320/ui_img_miningscreen2_png.c"
 +#include "./NerdQaxePlus2_480x320/ui_img_NerdQaxePlus2_miningscreen2_png.c"
-+#include "./NerdQaxePlus2_480x320/ui_img_portalscreen_png.c"
-+#include "./NerdQaxePlus2_480x320/ui_img_btcscreen_png.c"
-+#include "./NerdQaxePlus2_480x320/ui_img_settingsscreen_png.c"
-+#include "./NerdQaxePlus2_480x320/ui_img_splashscreen2_png.c"
-+#include "./NerdQaxePlus2_480x320/ui_img_globalStats_png.c"
+ #include "./NerdQaxePlus2_480x320/ui_img_portalscreen_png.c"
+ #include "./NerdQaxePlus2_480x320/ui_img_btcscreen_png.c"
+ #include "./NerdQaxePlus2_480x320/ui_img_settingsscreen_png.c"
+ #include "./NerdQaxePlus2_480x320/ui_img_splashscreen2_png.c"
+ #include "./NerdQaxePlus2_480x320/ui_img_globalStats_png.c"
 +#include "./NerdQaxePlus2_480x320/ui_img_NerdQaxePlus2_silex_logo_png.c"   // logo de l'atelier, entier
 +#include "./NerdQaxePlus2_480x320/ui_img_NerdQaxePlus2_pool_logo_png.c"    // logo de la pool
 +#include "./NerdQaxePlus2_480x320/ui_img_NerdQaxePlus2_pool_logo72_png.c"  // logo de la tuile, deja a l'echelle
 +#include "./NerdQaxePlus2_480x320/ui_img_NerdQaxePlus2_pool_cadre_png.c"     // flammes + cadre, fixes
 +#include "./NerdQaxePlus2_480x320/ui_img_NerdQaxePlus2_pool_pales_png.c"     // pales seules, tournantes
 +#include "./NerdQaxePlus2_480x320/ui_img_NerdQaxePlus2_btc_fixe_png.c"      // ₿ fixe du moyeu
-+#else
+ #else
  #include "./NerdQaxePlus2/ui_img_initscreen2_png.c"
  #include "./NerdQaxePlus2/ui_img_miningscreen2_png.c"
- #include "./NerdQaxePlus2/ui_img_portalscreen_png.c"
-@@ -33,6 +52,7 @@
- #include "./NerdQaxePlus2/ui_img_settingsscreen_png.c"
- #include "./NerdQaxePlus2/ui_img_splashscreen2_png.c"
- #include "./NerdQaxePlus2/ui_img_globalStats_png.c"
-+#endif
- 
- #include "./NerdAxe/ui_img_initscreen2_png.c"
- #include "./NerdAxe/ui_img_miningscreen2_png.c"
 diff --git a/main/displays/ui.cpp b/main/displays/ui.cpp
 index 59fcf37c..85717ada 100644
 --- a/main/displays/ui.cpp
@@ -1499,13 +1431,546 @@ index d4802cf9..0243dddd 100644
      void settingsScreenInit(void);
      void splash1ScreenInit(void);
      void splash2ScreenInit(void);
+diff --git a/main/global_state.h b/main/global_state.h
+index 2b9b8b4f..76034b2f 100644
+--- a/main/global_state.h
++++ b/main/global_state.h
+@@ -13,6 +13,7 @@
+ #include "stratum/stratum_manager_dual_pool.h"
+ #include "stratum/stratum_manager_fallback.h"
+ #include "tasks/apis_task.h"
++#include "tasks/pool_stats_task.h"
+ #include "network/network_manager.h"
+ 
+ #include "boards/nerdqaxeplus.h"
+@@ -28,6 +29,7 @@ extern HashrateMonitor HASHRATE_MONITOR;
+ 
+ extern StratumManager *STRATUM_MANAGER;
+ extern APIsFetcher APIs_FETCHER;
++extern PoolStats POOL_STATS;
+ extern FactoryOTAUpdate FACTORY_OTA_UPDATER;
+ 
+ extern AsicJobs asicJobs;
+diff --git a/main/http_server/axe-os/only-gzip.js b/main/http_server/axe-os/only-gzip.js
+index 65973782..582a649e 100644
+--- a/main/http_server/axe-os/only-gzip.js
++++ b/main/http_server/axe-os/only-gzip.js
+@@ -3,24 +3,20 @@ const path = require('path');
+ 
+ const directory = './dist/axe-os';
+ 
+-fs.readdir(directory, (err, files) => {
+-    if (err) throw err;
++// The firmware only ever serves the precompressed ".gz" variant (handler_file.cpp
++// appends ".gz" to every path), so drop every uncompressed file, including the
++// ones in subdirectories like assets/ - they would only waste SPIFFS space.
++function removeUncompressed(dir) {
++    for (const file of fs.readdirSync(dir)) {
++        const filePath = path.join(dir, file);
+ 
+-    for (const file of files) {
+-        const filePath = path.join(directory, file);
+-
+-        fs.stat(filePath, (err, stats) => {
+-            if (err) throw err;
+-
+-            if (stats.isDirectory()) {
+-                // NOP
+-            } else if (!file.endsWith('.gz')) {
+-                // If it's a file and doesn't end with .gz, unlink it
+-                fs.unlink(filePath, (err) => {
+-                    if (err) throw err;
+-                    console.log(`Removed file: ${filePath}`);
+-                });
+-            }
+-        });
++        if (fs.statSync(filePath).isDirectory()) {
++            removeUncompressed(filePath);
++        } else if (!file.endsWith('.gz')) {
++            fs.unlinkSync(filePath);
++            console.log(`Removed file: ${filePath}`);
++        }
+     }
+-});
++}
++
++removeUncompressed(directory);
+diff --git a/main/main.cpp b/main/main.cpp
+index 9199011d..514c1cbf 100644
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -58,6 +58,7 @@ HashrateMonitor HASHRATE_MONITOR;
+ 
+ StratumManager *STRATUM_MANAGER = nullptr;
+ APIsFetcher APIs_FETCHER;
++PoolStats POOL_STATS;
+ FactoryOTAUpdate FACTORY_OTA_UPDATER;
+ 
+ DiscordAlerter discordAlerter;
+@@ -422,6 +423,8 @@ extern "C" void app_main(void)
+             xTaskCreatePSRAM(ASIC_result_task, "asic result", 8192, NULL, 15, NULL);
+             xTaskCreatePSRAM(influx_task, "influx", 8192, NULL, 1, NULL);
+             xTaskCreatePSRAM(APIs_FETCHER.taskWrapper, "apis ticker", 8192, (void *) &APIs_FETCHER, 5, NULL);
++            // statistiques de l'adresse sur la pool : pile en PSRAM, priorité basse
++            xTaskCreatePSRAM(POOL_STATS.taskWrapper, "pool stats", 6144, (void *) &POOL_STATS, 2, NULL);
+             xTaskCreatePSRAM(wifi_monitor_task, "wifi monitor", 4096, NULL, 1, NULL);
+             // only with CAN hardware: on the NerdQAxe family the CAN pins are shared
+             // with the ethernet HAT
+diff --git a/main/tasks/pool_stats_task.cpp b/main/tasks/pool_stats_task.cpp
+new file mode 100644
+index 00000000..cc248c9a
+--- /dev/null
++++ b/main/tasks/pool_stats_task.cpp
+@@ -0,0 +1,333 @@
++#include "pool_stats_task.h"
++
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++
++#include "ArduinoJson.h"
++#include "crt_bundle.h"
++#include "esp_http_client.h"
++#include "esp_log.h"
++#include "esp_timer.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/event_groups.h"
++#include "freertos/task.h"
++
++#include "global_state.h"
++#include "nvs_config.h"
++#include "nvs.h"
++#include "nvs_flash.h"
++
++// La pool expose son API sur un port dédié, en HTTPS uniquement (le HTTP est refusé).
++#define POOL_STATS_URL "https://chauffagistes-pool.fr:3000/api/stats/%s"
++#define POOL_GLOBAL_URL "https://chauffagistes-pool.fr:3000/api/pool"
++
++static char s_reponse[4096];
++static int s_longueur = 0;
++
++static esp_err_t sur_reception(esp_http_client_event_t *evt)
++{
++    if (evt->event_id == HTTP_EVENT_ON_DATA) {
++        int place = (int) sizeof(s_reponse) - s_longueur - 1;
++        if (place > 0) {
++            int copie = evt->data_len < place ? evt->data_len : place;
++            memcpy(s_reponse + s_longueur, evt->data, copie);
++            s_longueur += copie;
++        }
++    }
++    return ESP_OK;
++}
++
++double PoolStats::enTeraHash(const char *texte)
++{
++    if (!texte || !*texte) {
++        return -1;
++    }
++    char *fin = nullptr;
++    double valeur = strtod(texte, &fin);
++    if (!fin) {
++        return -1;
++    }
++    switch (*fin) {
++        case 'P': return valeur * 1000.0;
++        case 'T': return valeur;
++        case 'G': return valeur / 1000.0;
++        case 'M': return valeur / 1000000.0;
++        case 'K': return valeur / 1000000000.0;
++        default:  return valeur / 1e12;   // valeur brute en H/s
++    }
++}
++
++// L'anneau tient dans 248 octets : index, remplissage, puis les 120 mesures en TH/s.
++struct InstantaneHistorique {
++    int32_t index;
++    int32_t remplis;
++    uint16_t points[120];
++};
++
++void PoolStats::interrogerPool()
++{
++    s_longueur = 0;
++    memset(s_reponse, 0, sizeof(s_reponse));
++
++    esp_http_client_config_t config = {};
++    config.url = POOL_GLOBAL_URL;
++    config.event_handler = sur_reception;
++    config.crt_bundle_attach = crt_bundle_attach;
++    config.timeout_ms = 15000;
++    config.buffer_size = 1024;
++    config.buffer_size_tx = 512;
++
++    esp_http_client_handle_t client = esp_http_client_init(&config);
++    esp_err_t err = client ? esp_http_client_perform(client) : ESP_FAIL;
++    int statut = client ? esp_http_client_get_status_code(client) : 0;
++    if (client) {
++        esp_http_client_cleanup(client);
++    }
++    if (err != ESP_OK || statut != 200 || s_longueur <= 0) {
++        ESP_LOGW(TAG, "pool globale : echec (%s, HTTP %d)", esp_err_to_name(err), statut);
++        return;
++    }
++
++    JsonDocument filtre;
++    filtre["hashrates"]["hashrate1m"] = true;
++    filtre["runtime"]["runtime"] = true;
++    filtre["runtime"]["Workers"] = true;
++    filtre["shares"]["bestshare"] = true;
++
++    JsonDocument doc;
++    DeserializationError e =
++        deserializeJson(doc, s_reponse, s_longueur, DeserializationOption::Filter(filtre));
++    if (e) {
++        ESP_LOGW(TAG, "pool globale : JSON illisible (%s)", e.c_str());
++        return;
++    }
++    m_poolThs = enTeraHash(doc["hashrates"]["hashrate1m"] | "");
++    m_poolWorkers = doc["runtime"]["Workers"] | -1;
++    m_poolRuntimeS = doc["runtime"]["runtime"] | -1;
++    double record = doc["shares"]["bestshare"] | -1.0;
++    m_poolBestShareG = record > 0 ? record / 1e9 : -1;
++    ESP_LOGI(TAG, "pool : %.0f TH/s · %d workers · runtime %lld s · meilleur share %.0f G",
++             m_poolThs, m_poolWorkers, (long long) m_poolRuntimeS, m_poolBestShareG);
++}
++
++void PoolStats::chargerHistorique()
++{
++    nvs_handle_t h;
++    if (nvs_open("poolhist", NVS_READONLY, &h) != ESP_OK) {
++        return;
++    }
++    InstantaneHistorique instantane = {};
++    size_t taille = sizeof(instantane);
++    if (nvs_get_blob(h, "anneau", &instantane, &taille) == ESP_OK && taille == sizeof(instantane)) {
++        if (instantane.index >= 0 && instantane.index < NB_POINTS && instantane.remplis >= 0 &&
++            instantane.remplis <= NB_POINTS) {
++            memcpy(m_histo, instantane.points, sizeof(m_histo));
++            m_histoIndex = instantane.index;
++            m_histoRemplis = instantane.remplis;
++            ESP_LOGI(TAG, "historique recupere : %d mesures sur %d", m_histoRemplis, NB_POINTS);
++        }
++    }
++    nvs_close(h);
++}
++
++// ---------------------------------------------------------------------------------------
++// Écriture NVS : tâche dédiée à pile en RAM interne.
++//
++// La tâche "pool stats" tourne sur une pile PSRAM (xTaskCreatePSRAM, main.cpp). Or
++// nvs_set_blob/nvs_commit écrivent en flash, ce qui DÉSACTIVE LE CACHE : une pile en PSRAM
++// n'est accessible qu'à travers ce cache, le CPU perd donc l'accès à sa propre pile et
++// panique. Mesuré sur la machine : SYSTEM.RESET_PANIC tous les SAUVE_TOUTES mesures, soit
++// un redémarrage toutes les 10 minutes (uptime relevé : 633 s).
++// C'est la règle que nvs_config.cpp énonce : l'écriture NVS doit partir d'une tâche à pile
++// en RAM interne. La pile ci-dessous est STATIQUE (BSS), donc en RAM interne par
++// construction — pas besoin de parier sur ce que malloc placerait en PSRAM.
++static EventGroupHandle_t s_egSauvegarde = nullptr;
++#define BIT_SAUVE BIT0
++
++static StaticTask_t s_tcbEcriture;
++// Attention : sur Xtensa, StackType_t fait 1 OCTET — la taille du tableau est donc
++// directement en octets, pas en mots. nvs_open/nvs_set_blob/nvs_commit dépassent
++// largement 768 octets : une pile de cette taille déclenche
++// « Stack canary watchpoint triggered (pool nvs) ». Le firmware d'origine alloue
++// 4096 octets pour sa propre tâche d'écriture NVS (nvs_config.cpp) : même valeur ici.
++static StackType_t s_pileEcriture[4096];
++
++static void tache_ecriture_nvs(void *pvParameters)
++{
++    while (true) {
++        xEventGroupWaitBits(s_egSauvegarde, BIT_SAUVE, pdTRUE, pdFALSE, portMAX_DELAY);
++        POOL_STATS.ecrireHistoriqueNvs();
++    }
++}
++
++void PoolStats::sauvegarderHistorique()
++{
++    // La tâche "pool stats" ne touche jamais la flash elle-même : elle signale.
++    if (s_egSauvegarde) {
++        xEventGroupSetBits(s_egSauvegarde, BIT_SAUVE);
++    }
++}
++
++void PoolStats::ecrireHistoriqueNvs()
++{
++    nvs_handle_t h;
++    if (nvs_open("poolhist", NVS_READWRITE, &h) != ESP_OK) {
++        return;
++    }
++    InstantaneHistorique instantane = {};
++    instantane.index = m_histoIndex;
++    instantane.remplis = m_histoRemplis;
++    memcpy(instantane.points, m_histo, sizeof(instantane.points));
++    esp_err_t err = nvs_set_blob(h, "anneau", &instantane, sizeof(instantane));
++    if (err == ESP_OK) {
++        nvs_commit(h);
++    } else {
++        ESP_LOGW(TAG, "sauvegarde de l'historique impossible : %s", esp_err_to_name(err));
++    }
++    nvs_close(h);
++}
++
++void PoolStats::taskWrapper(void *pvParameters)
++{
++    ((PoolStats *) pvParameters)->task();
++}
++
++void PoolStats::task()
++{
++    chargerHistorique();
++
++    // tâche d'écriture NVS, pile statique en RAM interne (voir tache_ecriture_nvs)
++    if (!s_egSauvegarde) {
++        s_egSauvegarde = xEventGroupCreate();
++        if (s_egSauvegarde) {
++            xTaskCreateStatic(tache_ecriture_nvs, "pool nvs", 4096, NULL, 2, s_pileEcriture,
++                              &s_tcbEcriture);
++        } else {
++            ESP_LOGW(TAG, "groupe d'evenements indisponible : historique non persistant");
++        }
++    }
++
++    // on laisse au réseau le temps de monter : inutile de solliciter le TLS pour rien
++    vTaskDelay(pdMS_TO_TICKS(30000));
++
++    while (true) {
++        char *utilisateur = Config::getStratumUser();
++        if (!utilisateur || !*utilisateur) {
++            if (utilisateur) free(utilisateur);
++            vTaskDelay(pdMS_TO_TICKS(PERIODE_S * 1000));
++            continue;
++        }
++        // le nom complet ("adresse.Nerd") permet de retrouver cette machine dans la liste des
++        // workers ; l'adresse seule sert aux statistiques d'adresse
++        char nomWorker[128];
++        snprintf(nomWorker, sizeof(nomWorker), "%s", utilisateur);
++        char adresse[128];
++        snprintf(adresse, sizeof(adresse), "%s", utilisateur);
++        char *point = strchr(adresse, '.');
++        if (point) {
++            *point = '\0';
++        }
++        free(utilisateur);
++
++        char url[256];
++        snprintf(url, sizeof(url), POOL_STATS_URL, adresse);
++
++        s_longueur = 0;
++        memset(s_reponse, 0, sizeof(s_reponse));
++
++        esp_http_client_config_t config = {};
++        config.url = url;
++        config.event_handler = sur_reception;
++        config.crt_bundle_attach = crt_bundle_attach;
++        config.timeout_ms = 15000;
++        config.buffer_size = 2048;
++        config.buffer_size_tx = 1024;
++
++        size_t interne_avant = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
++        esp_http_client_handle_t client = esp_http_client_init(&config);
++        esp_err_t err = client ? esp_http_client_perform(client) : ESP_FAIL;
++        int statut = client ? esp_http_client_get_status_code(client) : 0;
++        if (client) {
++            esp_http_client_cleanup(client);
++        }
++        size_t interne_apres = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
++
++        if (err == ESP_OK && statut == 200 && s_longueur > 0) {
++            // filtre : on ne garde que les totaux, jamais la liste des workers
++            JsonDocument filtre;
++            filtre["globalStats"]["hashrate1m"] = true;
++            filtre["globalStats"]["hashrate5m"] = true;
++            filtre["globalStats"]["hashrate1hr"] = true;
++            filtre["globalStats"]["hashrate1d"] = true;
++            filtre["globalStats"]["hashrate7d"] = true;
++            filtre["globalStats"]["workers"] = true;
++            filtre["globalStats"]["bestshare"] = true;
++            filtre["globalStats"]["shares"] = true;
++            // l'index 0 fait appliquer ce filtre à TOUS les éléments du tableau
++            filtre["workers"][0]["workername"] = true;
++            filtre["workers"][0]["hashrate1m"] = true;
++
++            JsonDocument doc;
++            DeserializationError e = deserializeJson(doc, s_reponse, s_longueur,
++                                                     DeserializationOption::Filter(filtre));
++            if (!e) {
++                JsonObject g = doc["globalStats"];
++                m_totalThs = enTeraHash(g["hashrate1m"] | "");
++                m_ths5m = enTeraHash(g["hashrate5m"] | "");
++                m_ths1h = enTeraHash(g["hashrate1hr"] | "");
++                m_ths1d = enTeraHash(g["hashrate1d"] | "");
++                m_ths7d = enTeraHash(g["hashrate7d"] | "");
++                m_workers = g["workers"] | 0;
++                double record = g["bestshare"] | -1.0;
++                m_bestShareG = record > 0 ? record / 1e9 : -1;
++                double parts = g["shares"] | -1.0;
++                m_shares = parts > 0 ? parts / 1e9 : -1;   // la pool compte la difficulté cumulée
++
++                // cette machine, telle que la pool la voit : c'est l'écart avec le hashrate local
++                // qui révèle les rejets que le mineur ne compte pas
++                m_workerLocalThs = -1;
++                for (JsonObject w : doc["workers"].as<JsonArray>()) {
++                    if (strcmp(w["workername"] | "", nomWorker) == 0) {
++                        m_workerLocalThs = enTeraHash(w["hashrate1m"] | "");
++                        break;
++                    }
++                }
++
++                // une mesure de plus dans l'anneau, et sauvegarde une fois sur dix
++                if (m_totalThs >= 0) {
++                    m_histo[m_histoIndex] = (uint16_t) (m_totalThs > 65535 ? 65535 : m_totalThs);
++                    m_histoIndex = (m_histoIndex + 1) % NB_POINTS;
++                    if (m_histoRemplis < NB_POINTS) {
++                        m_histoRemplis++;
++                    }
++                    if (++m_compteurSauvegarde >= SAUVE_TOUTES) {
++                        m_compteurSauvegarde = 0;
++                        sauvegarderHistorique();
++                    }
++                }
++
++                m_maj = (int64_t) (esp_timer_get_time() / 1000000);
++                m_valide = true;
++                ESP_LOGI(TAG,
++                         "adresse OK : %.1f TH/s (5m %.1f, 1h %.1f, 1d %.1f, 7d %.1f) · %d workers · "
++                         "record %.1f G · machine %.2f TH/s · %d mesures · RAM %+d o",
++                         m_totalThs, m_ths5m, m_ths1h, m_ths1d, m_ths7d, m_workers, m_bestShareG,
++                         m_workerLocalThs, m_histoRemplis,
++                         (int) interne_apres - (int) interne_avant);
++            } else {
++                ESP_LOGW(TAG, "JSON illisible (%s) sur %d octets", e.c_str(), s_longueur);
++            }
++        } else {
++            ESP_LOGW(TAG, "echec (%s, HTTP %d, %d octets) · RAM interne %+d o",
++                     esp_err_to_name(err), statut, s_longueur,
++                     (int) interne_apres - (int) interne_avant);
++        }
++
++        // une seconde requête, plus légère, pour l'état de la pool entière
++        interrogerPool();
++
++        vTaskDelay(pdMS_TO_TICKS(PERIODE_S * 1000));
++    }
++}
+diff --git a/main/tasks/pool_stats_task.h b/main/tasks/pool_stats_task.h
+new file mode 100644
+index 00000000..f005d9b9
+--- /dev/null
++++ b/main/tasks/pool_stats_task.h
+@@ -0,0 +1,100 @@
++#pragma once
++
++#include <stdint.h>
++
++/**
++ * Statistiques de l'adresse sur la pool des Chauffagistes, récupérées en HTTPS par la machine
++ * elle-même (aucune dépendance à un autre outil allumé).
++ *
++ * Choix dictés par la mesure de mémoire du firmware :
++ *  - la tâche vit sur une pile PSRAM (xTaskCreatePSRAM), pas en RAM interne ;
++ *  - mbedTLS alloue ses tampons en PSRAM (mbedtls_platform_set_calloc_free dans main.cpp) ;
++ *  - la réponse JSON (2,1 Ko) est filtrée à l'analyse : des workers on ne garde que le nom et
++ *    le hashrate 1 min, jamais les 43 entrées complètes ;
++ *  - une seule requête à la fois, toutes les 60 s.
++ *
++ * L'historique est un anneau de 120 mesures (2 heures) en RAM, sauvegardé en NVS toutes les
++ * 10 mesures. On évite ainsi d'user la flash (144 écritures/jour au lieu de 1440) tout en
++ * conservant la courbe au redémarrage.
++ */
++class PoolStats {
++  private:
++    const char *TAG = "PoolStats";
++    static constexpr int BUFFER_SIZE = 4096;   // la réponse réelle pèse 2 145 octets
++    static constexpr int PERIODE_S = 60;
++
++    static constexpr int NB_POINTS = 120;      // 120 minutes d'historique
++    static constexpr int SAUVE_TOUTES = 10;    // une écriture NVS toutes les 10 mesures
++
++    // conversions depuis les chaînes de la pool ("278T", "43.9T", "531G")
++    static double enTeraHash(const char *texte);
++
++    volatile bool m_valide = false;
++    volatile double m_totalThs = -1;     // total de l'adresse, en TH/s, 1 minute
++    volatile double m_ths5m = -1;
++    volatile double m_ths1h = -1;
++    volatile double m_ths1d = -1;
++    volatile double m_ths7d = -1;
++    volatile int m_workers = 0;
++    volatile double m_bestShareG = -1;   // record de difficulté, en G
++    volatile double m_shares = -1;       // somme des difficultés des shares, en G
++    volatile double m_workerLocalThs = -1;  // cette machine, vue par la pool
++    volatile int64_t m_maj = 0;          // dernier succès (secondes)
++
++    // état de la pool entière (/api/pool) : sans historique des blocs trouvés, on ne peut pas
++    // calculer une luck entre deux blocs. Mais la pool publie son runtime, son hashrate et son
++    // meilleur share : si ce dernier reste sous la difficulté réseau, elle n'a jamais trouvé de
++    // bloc, et sa luck en cours vaut runtime / temps attendu.
++    volatile double m_poolThs = -1;
++    volatile int m_poolWorkers = -1;
++    volatile double m_poolBestShareG = -1;
++    volatile int64_t m_poolRuntimeS = -1;
++    int m_compteurSauvegarde = 0;
++
++    // anneau des mesures : TH/s arrondis, 0 = emplacement jamais rempli
++    uint16_t m_histo[NB_POINTS] = {0};
++    int m_histoIndex = 0;                // où écrire la prochaine mesure
++    int m_histoRemplis = 0;              // combien de mesures valides
++
++    void interrogerPool();
++    void sauvegarderHistorique();
++    void chargerHistorique();
++
++  public:
++    static void taskWrapper(void *pvParameters);
++    void task();
++
++    /// Écrit l'anneau en NVS. À n'appeler QUE depuis une tâche dont la pile est en RAM
++    /// interne : nvs_commit() écrit en flash, ce qui désactive le cache, et une pile en PSRAM
++    /// devient alors inaccessible au CPU — le CPU panique (SYSTEM.RESET_PANIC). C'est la règle
++    /// documentée dans nvs_config.cpp, qui centralise pour cette raison toute écriture NVS.
++    void ecrireHistoriqueNvs();
++
++    bool valide() const { return m_valide; }
++    double totalThs() const { return m_totalThs; }
++    double ths5m() const { return m_ths5m; }
++    double ths1h() const { return m_ths1h; }
++    double ths1d() const { return m_ths1d; }
++    double ths7d() const { return m_ths7d; }
++    int workers() const { return m_workers; }
++    double bestShareG() const { return m_bestShareG; }
++    double sharesG() const { return m_shares; }
++    double workerLocalThs() const { return m_workerLocalThs; }
++    int64_t derniereMaj() const { return m_maj; }
++    double poolThs() const { return m_poolThs; }
++    int poolWorkers() const { return m_poolWorkers; }
++    double poolBestShareG() const { return m_poolBestShareG; }
++    int64_t poolRuntimeS() const { return m_poolRuntimeS; }
++
++    int pointsHistorique() const { return m_histoRemplis; }
++    int capaciteHistorique() const { return NB_POINTS; }
++
++    /// i = 0 pour la mesure la plus ancienne, pointsHistorique()-1 pour la plus récente.
++    uint16_t historique(int i) const {
++        if (i < 0 || i >= m_histoRemplis) {
++            return 0;
++        }
++        int debut = (m_histoIndex - m_histoRemplis + NB_POINTS * 2) % NB_POINTS;
++        return m_histo[(debut + i) % NB_POINTS];
++    }
++};
 diff --git a/partitions.csv b/partitions.csv
-index b4ba21aa..231f9dd8 100644
+index 026e9a02..231f9dd8 100644
 --- a/partitions.csv
 +++ b/partitions.csv
-@@ -1,10 +1,18 @@
+@@ -1,13 +1,18 @@
  # Name,      Type, SubType,   Offset,    Size, Flags
  # Note: if you have increased the bootloader size, make sure to update the offsets to avoid overlap
+-# App partitions are enlarged (vs. the 4M upstream default) to fit the larger
+-# 480x320 theme image assets (BIGSCREEN_480x320); www is shrunk from 3M since
+-# the actual axe-os build is ~1.7M — see README for details.
 +# Table pour les 32 Mo de flash réellement présents sur le module. Le firmware d'origine n'en
 +# déclarait que 16 Mo, d'où une marge de 2 % seulement sur la partition app (4,45 Mo pour 4,56).
 +#
@@ -1516,11 +1981,11 @@ index b4ba21aa..231f9dd8 100644
 +# Alloué : 0x1520000 = 22,1 Mo sur 32 Mo. Le reste demeure libre pour un usage futur.
  nvs,         data, nvs,       0x9000,    0x6000
  phy_init,    data, phy,       0xf000,    0x1000
--factory,     app,  factory,   0x10000,   4M
--www,         data, spiffs,    0x410000,  3M
--ota_0,       app,  ota_0,     0x710000,  4M
--ota_1,       app,  ota_1,     0xb10000,  4M
--otadata,     data, ota,       0xf10000,  8k
+-factory,     app,  factory,   0x10000,   0x490000
+-www,         data, spiffs,    0x4a0000,  0x200000
+-ota_0,       app,  ota_0,     0x6a0000,  0x490000
+-ota_1,       app,  ota_1,     0xb30000,  0x490000
+-otadata,     data, ota,       0xfc0000,  8k
 +factory,     app,  factory,   0x10000,   0x600000
 +www,         data, spiffs,    0x610000,  0x300000
 +ota_0,       app,  ota_0,     0x910000,  0x600000
@@ -1528,16 +1993,10 @@ index b4ba21aa..231f9dd8 100644
 +otadata,     data, ota,       0x1510000, 8k
  coredump,    data, coredump,          ,  64K
 diff --git a/sdkconfig.defaults b/sdkconfig.defaults
-index 8093bf6c..a51f4e98 100644
+index a40e8486..a51f4e98 100644
 --- a/sdkconfig.defaults
 +++ b/sdkconfig.defaults
-@@ -1,10 +1,14 @@
-+# Target chip. Pinned so a build that forgets `idf.py set-target esp32s3`
-+# still builds for the ESP32-S3 (not the esp32 default) — this fork is S3-only.
-+CONFIG_IDF_TARGET="esp32s3"
-+
- CONFIG_PARTITION_TABLE_CUSTOM=y
- CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+@@ -7,8 +7,8 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
  CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"
  CONFIG_PARTITION_TABLE_OFFSET=0x8000
  CONFIG_PARTITION_TABLE_MD5=y

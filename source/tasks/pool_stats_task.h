@@ -64,6 +64,12 @@ class PoolStats {
     static void taskWrapper(void *pvParameters);
     void task();
 
+    /// Écrit l'anneau en NVS. À n'appeler QUE depuis une tâche dont la pile est en RAM
+    /// interne : nvs_commit() écrit en flash, ce qui désactive le cache, et une pile en PSRAM
+    /// devient alors inaccessible au CPU — le CPU panique (SYSTEM.RESET_PANIC). C'est la règle
+    /// documentée dans nvs_config.cpp, qui centralise pour cette raison toute écriture NVS.
+    void ecrireHistoriqueNvs();
+
     bool valide() const { return m_valide; }
     double totalThs() const { return m_totalThs; }
     double ths5m() const { return m_ths5m; }

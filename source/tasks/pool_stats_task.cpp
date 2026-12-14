@@ -11,6 +11,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
 #include "freertos/task.h"
 
 #include "global_state.h"
@@ -131,7 +132,45 @@ void PoolStats::chargerHistorique()
     nvs_close(h);
 }
 
+// ---------------------------------------------------------------------------------------
+// Écriture NVS : tâche dédiée à pile en RAM interne.
+//
+// La tâche "pool stats" tourne sur une pile PSRAM (xTaskCreatePSRAM, main.cpp). Or
+// nvs_set_blob/nvs_commit écrivent en flash, ce qui DÉSACTIVE LE CACHE : une pile en PSRAM
+// n'est accessible qu'à travers ce cache, le CPU perd donc l'accès à sa propre pile et
+// panique. Mesuré sur la machine : SYSTEM.RESET_PANIC tous les SAUVE_TOUTES mesures, soit
+// un redémarrage toutes les 10 minutes (uptime relevé : 633 s).
+// C'est la règle que nvs_config.cpp énonce : l'écriture NVS doit partir d'une tâche à pile
+// en RAM interne. La pile ci-dessous est STATIQUE (BSS), donc en RAM interne par
+// construction — pas besoin de parier sur ce que malloc placerait en PSRAM.
+static EventGroupHandle_t s_egSauvegarde = nullptr;
+#define BIT_SAUVE BIT0
+
+static StaticTask_t s_tcbEcriture;
+// Attention : sur Xtensa, StackType_t fait 1 OCTET — la taille du tableau est donc
+// directement en octets, pas en mots. nvs_open/nvs_set_blob/nvs_commit dépassent
+// largement 768 octets : une pile de cette taille déclenche
+// « Stack canary watchpoint triggered (pool nvs) ». Le firmware d'origine alloue
+// 4096 octets pour sa propre tâche d'écriture NVS (nvs_config.cpp) : même valeur ici.
+static StackType_t s_pileEcriture[4096];
+
+static void tache_ecriture_nvs(void *pvParameters)
+{
+    while (true) {
+        xEventGroupWaitBits(s_egSauvegarde, BIT_SAUVE, pdTRUE, pdFALSE, portMAX_DELAY);
+        POOL_STATS.ecrireHistoriqueNvs();
+    }
+}
+
 void PoolStats::sauvegarderHistorique()
+{
+    // La tâche "pool stats" ne touche jamais la flash elle-même : elle signale.
+    if (s_egSauvegarde) {
+        xEventGroupSetBits(s_egSauvegarde, BIT_SAUVE);
+    }
+}
+
+void PoolStats::ecrireHistoriqueNvs()
 {
     nvs_handle_t h;
     if (nvs_open("poolhist", NVS_READWRITE, &h) != ESP_OK) {
@@ -158,6 +197,17 @@ void PoolStats::taskWrapper(void *pvParameters)
 void PoolStats::task()
 {
     chargerHistorique();
+
+    // tâche d'écriture NVS, pile statique en RAM interne (voir tache_ecriture_nvs)
+    if (!s_egSauvegarde) {
+        s_egSauvegarde = xEventGroupCreate();
+        if (s_egSauvegarde) {
+            xTaskCreateStatic(tache_ecriture_nvs, "pool nvs", 4096, NULL, 2, s_pileEcriture,
+                              &s_tcbEcriture);
+        } else {
+            ESP_LOGW(TAG, "groupe d'evenements indisponible : historique non persistant");
+        }
+    }
 
     // on laisse au réseau le temps de monter : inutile de solliciter le TLS pour rien
     vTaskDelay(pdMS_TO_TICKS(30000));
